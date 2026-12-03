@@ -1,7 +1,7 @@
 # LabFlow · 实验室设备共享平台
 
-## 人员 A 的提交进度
+## 设备资料与标签
 
-2026 年 12 月 3 日提交了设备资料模块的四张表。`category` 保存设备分类，`equipment` 保存设备资料，`tag` 保存标签，`equipment_tag` 记录设备与标签的多对多关系。
+`equipment` 保存设备资料，每台设备通过 `category_id` 关联一个分类。`tag` 和 `equipment_tag` 支持为同一台设备设置多个标签。关联表使用设备 ID 和标签 ID 作为复合主键，防止重复添加同一个标签。
 
-[查看建表 SQL](database/01-schema.sql) · [查看人员 A 的分批提交记录](https://github.com/JJYbt/labflow/commits/feat/a-equipment/)
+[查看建表 SQL](database/01-schema.sql) · [查看设备模块提交记录](https://github.com/JJYbt/labflow/commits/feat/a-equipment/)

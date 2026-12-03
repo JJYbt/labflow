@@ -1,0 +1,6 @@
+backend/target
+data
+runtime
+.git
+*.zip
+docs/screenshots

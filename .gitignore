@@ -1,0 +1,9 @@
+backend/target/
+data/
+.env
+*.log
+*.mv.db
+*.trace.db
+.idea/
+node_modules/
+runtime/

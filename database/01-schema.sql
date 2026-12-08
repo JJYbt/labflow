@@ -36,3 +36,13 @@ CREATE TABLE IF NOT EXISTS activity (
     kind VARCHAR(30) NOT NULL,
     created_at TIMESTAMP NOT NULL
 );
+CREATE TABLE IF NOT EXISTS report_outbox (
+    id VARCHAR(50) PRIMARY KEY,
+    payload LONGTEXT NOT NULL,
+    delivery_status VARCHAR(20) NOT NULL,
+    attempts INT NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL
+);
+
+CREATE INDEX idx_outbox
+ON report_outbox(delivery_status,created_at);

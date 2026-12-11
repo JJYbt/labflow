@@ -20,3 +20,29 @@ CREATE TABLE IF NOT EXISTS maintenance_order (
 
 CREATE INDEX idx_maintenance_device
 ON maintenance_order(device_id,status);
+CREATE TABLE IF NOT EXISTS attachment (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    url VARCHAR(255) NOT NULL,
+    thumbnail_url VARCHAR(255) NOT NULL,
+    original_name VARCHAR(255) NOT NULL,
+    created_at TIMESTAMP NOT NULL,
+    FOREIGN KEY(user_id) REFERENCES app_user(id)
+);
+CREATE TABLE IF NOT EXISTS activity (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    actor_id BIGINT,
+    message VARCHAR(300) NOT NULL,
+    kind VARCHAR(30) NOT NULL,
+    created_at TIMESTAMP NOT NULL
+);
+CREATE TABLE IF NOT EXISTS report_outbox (
+    id VARCHAR(50) PRIMARY KEY,
+    payload LONGTEXT NOT NULL,
+    delivery_status VARCHAR(20) NOT NULL,
+    attempts INT NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL
+);
+
+CREATE INDEX idx_outbox
+ON report_outbox(delivery_status,created_at);

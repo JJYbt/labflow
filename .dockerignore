@@ -1,0 +1,7 @@
+backend/target
+data
+distribution
+target
+.git
+*.zip
+docs/screenshots

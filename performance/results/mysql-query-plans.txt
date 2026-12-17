@@ -1,0 +1,20 @@
+reservation_0	100019
+reservation_1	100021
+reservation_2	100020
+reservation_3	100019
+reservation_0	0
+reservation_1	0
+reservation_2	0
+reservation_3	0
+1	SIMPLE	reservation_1	NULL	range	idx_res_1_device,idx_res_1_status,idx_res_1_device_recent	idx_res_1_status	122	NULL	49728	50.00	Using index condition; Using where; Backward index scan
+fn_overdue_minutes	FUNCTION
+fn_time_overlaps	FUNCTION
+sp_approve_reservation	PROCEDURE
+trg_res_0_validate	INSERT	reservation_0	BEGIN\n IF NEW.end_at<=NEW.start_at THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='结束时间必须晚于开始时间'; END IF;\n IF MOD(NEW.id,4)<>0 OR MOD(NEW.device_id,4)<>0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='预约分表路由不正确'; END IF;\nEND	BEFORE	2026-11-13 10:48:46.65	ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION	root@localhost	utf8mb4	utf8mb4_0900_ai_ci	utf8mb4_unicode_ci
+trg_res_0_audit	UPDATE	reservation_0	BEGIN\n IF OLD.status<>NEW.status THEN INSERT INTO state_audit(reservation_id,old_status,new_status,created_at) VALUES(NEW.id,OLD.status,NEW.status,NOW()); END IF;\nEND	AFTER	2026-11-13 10:48:46.66	ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION	root@localhost	utf8mb4	utf8mb4_0900_ai_ci	utf8mb4_unicode_ci
+trg_res_1_validate	INSERT	reservation_1	BEGIN\n IF NEW.end_at<=NEW.start_at THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='结束时间必须晚于开始时间'; END IF;\n IF MOD(NEW.id,4)<>1 OR MOD(NEW.device_id,4)<>1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='预约分表路由不正确'; END IF;\nEND	BEFORE	2026-11-13 10:48:46.67	ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION	root@localhost	utf8mb4	utf8mb4_0900_ai_ci	utf8mb4_unicode_ci
+trg_res_1_audit	UPDATE	reservation_1	BEGIN\n IF OLD.status<>NEW.status THEN INSERT INTO state_audit(reservation_id,old_status,new_status,created_at) VALUES(NEW.id,OLD.status,NEW.status,NOW()); END IF;\nEND	AFTER	2026-11-13 10:48:46.68	ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION	root@localhost	utf8mb4	utf8mb4_0900_ai_ci	utf8mb4_unicode_ci
+trg_res_2_validate	INSERT	reservation_2	BEGIN\n IF NEW.end_at<=NEW.start_at THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='结束时间必须晚于开始时间'; END IF;\n IF MOD(NEW.id,4)<>2 OR MOD(NEW.device_id,4)<>2 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='预约分表路由不正确'; END IF;\nEND	BEFORE	2026-11-13 10:48:46.69	ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION	root@localhost	utf8mb4	utf8mb4_0900_ai_ci	utf8mb4_unicode_ci
+trg_res_2_audit	UPDATE	reservation_2	BEGIN\n IF OLD.status<>NEW.status THEN INSERT INTO state_audit(reservation_id,old_status,new_status,created_at) VALUES(NEW.id,OLD.status,NEW.status,NOW()); END IF;\nEND	AFTER	2026-11-13 10:48:46.70	ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION	root@localhost	utf8mb4	utf8mb4_0900_ai_ci	utf8mb4_unicode_ci
+trg_res_3_validate	INSERT	reservation_3	BEGIN\n IF NEW.end_at<=NEW.start_at THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='结束时间必须晚于开始时间'; END IF;\n IF MOD(NEW.id,4)<>3 OR MOD(NEW.device_id,4)<>3 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='预约分表路由不正确'; END IF;\nEND	BEFORE	2026-11-13 10:48:46.71	ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION	root@localhost	utf8mb4	utf8mb4_0900_ai_ci	utf8mb4_unicode_ci
+trg_res_3_audit	UPDATE	reservation_3	BEGIN\n IF OLD.status<>NEW.status THEN INSERT INTO state_audit(reservation_id,old_status,new_status,created_at) VALUES(NEW.id,OLD.status,NEW.status,NOW()); END IF;\nEND	AFTER	2026-11-13 10:48:46.73	ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION	root@localhost	utf8mb4	utf8mb4_0900_ai_ci	utf8mb4_unicode_ci

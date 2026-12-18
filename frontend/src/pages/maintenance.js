@@ -83,19 +83,59 @@ export async function loadMaintenance() {
     return maintenancePage();
 }
 
-export async function addMaintenance(onSaved) {
-    const devices = (await api('/devices?size=30')).items.filter(
-        (d) => d.status === 'AVAILABLE' && (admin() || d.lab_id === state.user.labId)
+/**
+ * 设备接口单页最多返回 30 条。维修建单不能只读取第一页，
+ * 否则第 31 台及后续页的可用设备不会出现在选择器中。
+ * 这里按接口返回的 total 遍历全部页，并在前端继续执行原有实验室范围过滤。
+ */
+async function loadAvailableDevices() {
+    const pageSize = 30;
+    let page = 0;
+    let total = Number.POSITIVE_INFINITY;
+    const devicesById = new Map();
+
+    while (devicesById.size < total) {
+        const result = await api(
+            `/devices?status=AVAILABLE&page=${page}&size=${pageSize}`
+        );
+        const items = Array.isArray(result?.items) ? result.items : [];
+
+        for (const device of items) {
+            // 后端已按 AVAILABLE 过滤；保留状态判断作为前端防御性校验。
+            if (device.status === 'AVAILABLE') {
+                devicesById.set(device.id, device);
+            }
+        }
+
+        const reportedTotal = Number(result?.total);
+        if (Number.isFinite(reportedTotal) && reportedTotal >= 0) {
+            total = reportedTotal;
+        } else if (items.length < pageSize) {
+            total = devicesById.size;
+        }
+
+        // 防止异常分页响应导致无限请求。
+        if (items.length === 0 || items.length < pageSize) {
+            break;
+        }
+        page += 1;
+    }
+
+    return [...devicesById.values()].filter(
+        (device) => admin() || device.lab_id === state.user.labId
     );
+}
+
+export async function addMaintenance(onSaved) {
+    const devices = await loadAvailableDevices();
     if (!devices.length) return toast('当前没有可提交工单的设备', true);
+
     formModal(
         '新建维修工单',
         '提交后设备将暂停预约，并处理受影响的预约。',
         `<div class="field"><label for="repair-device">选择设备</label><select id="repair-device" name="deviceId">${devices
             .map((d) => `<option value="${d.id}">${esc(d.name)} · ${esc(d.code)}</option>`)
-            .join(
-                ''
-            )}</select></div><div class="field"><label for="faultType">故障类型</label><select id="faultType" name="faultType">${[
+            .join('')}</select></div><div class="field"><label for="faultType">故障类型</label><select id="faultType" name="faultType">${[
             '电气故障',
             '机械故障',
             '光学故障',
@@ -103,9 +143,7 @@ export async function addMaintenance(onSaved) {
             '其他问题',
         ]
             .map((t) => `<option>${t}</option>`)
-            .join(
-                ''
-            )}</select></div><div class="field"><label for="fault-description">故障描述</label><textarea id="fault-description" name="description" required maxlength="1000" placeholder="描述故障现象、发生时间和已尝试的处理…"></textarea></div>`,
+            .join('')}</select></div><div class="field"><label for="fault-description">故障描述</label><textarea id="fault-description" name="description" required maxlength="1000" placeholder="描述故障现象、发生时间和已尝试的处理…"></textarea></div>`,
         '提交工单',
         async (fd) => {
             await api('/maintenance', {

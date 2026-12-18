@@ -48,12 +48,24 @@ class BookingFlowIntegrationTest {
         assertEquals(200,call("POST","/reservations/"+id+"/actions",Map.of("action","approve"),admin).status);
         assertEquals(200,call("POST","/reservations/"+id+"/actions",Map.of("action","borrow"),admin).status);
         assertEquals("BORROWED",db.one("SELECT status FROM equipment WHERE id=9").get("status"));
-        assertEquals(200,call("POST","/reservations/"+id+"/actions",Map.of("action","return","condition","GOOD","note","验收通过"),admin).status);
+        String path = "/reservations/" + id + "/actions";
+        var inspection = Map.of("action", "return", "condition", "GOOD", "note", "验收通过");
+        var returned = call("POST", path, inspection, admin);
+        assertEquals(200, returned.status);
+        String reportId = returned.body.required("reportId").asText();
+        var report = db.one("SELECT payload, delivery_status FROM report_outbox WHERE id=?", reportId);
+        assertEquals("PENDING", report.get("delivery_status"));
+        JsonNode payload = json.readTree(report.get("payload").toString());
+        assertEquals(id, payload.required("reservationId").asLong());
+        assertEquals("GOOD", payload.required("condition").asText());
+        assertEquals("验收通过", payload.required("notes").asText());
+
+        long reportCount = db.count("SELECT COUNT(*) FROM report_outbox");
+        assertEquals(409, call("POST", path, inspection, admin).status);
+        assertEquals(reportCount, db.count("SELECT COUNT(*) FROM report_outbox"));
         assertEquals("AVAILABLE",db.one("SELECT status FROM equipment WHERE id=9").get("status"));
         assertEquals(1,db.count("SELECT COUNT(*) FROM loan WHERE reservation_id=? AND returned_at IS NOT NULL",id));
         assertEquals(List.of("APPROVED", "BORROWED", "COMPLETED"), db.jdbc.queryForList(
             "SELECT new_status FROM state_audit WHERE reservation_id=? ORDER BY id", String.class, id));
-        assertEquals(409,call("POST","/reservations/"+id+"/actions",Map.of("action","return","condition","GOOD"),admin).status);
-        assertTrue(db.count("SELECT COUNT(*) FROM report_outbox WHERE payload LIKE ?","%\"reservationId\":"+id+"%")>0);
     }
 }

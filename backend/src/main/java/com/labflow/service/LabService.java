@@ -4,12 +4,15 @@ import com.labflow.auth.Auth;
 import com.labflow.database.Db;
 import com.labflow.error.ApiException;
 import com.labflow.model.RequestModels.ActionInput;
+
+
 import com.labflow.model.RequestModels.DeviceInput;
 import com.labflow.model.RequestModels.MaintenanceInput;
 import com.labflow.model.RequestModels.ReservationInput;
 import com.labflow.model.RequestModels.RolesInput;
 import com.labflow.model.RequestModels.UserInput;
 import com.labflow.report.Reports;
+
 
 import java.time.*;
 import java.util.*;
@@ -21,10 +24,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class LabService {
     private final Db db;
+
     private final Reports reports;
     private final Auth auth;
     @Value("${app.db-kind}") String dbKind;
     public LabService(Db db,Reports reports,Auth auth) { this.db=db; this.reports=reports; this.auth=auth; }
+
     public Map<String,Object> references() { return Map.of("categories",db.rows("SELECT * FROM category ORDER BY id"),"labs",db.rows("SELECT * FROM laboratory ORDER BY id"),"tags",db.rows("SELECT * FROM tag ORDER BY id")); }
     public Map<String,Object> devices(String search,Long category,String status,int page,int size) {
         page=Math.max(0,page); size=Math.clamp(size,1,30);
@@ -148,7 +153,7 @@ public class LabService {
                 if(updated!=1) throw new ApiException(409,"当前预约没有待归还的借用记录");
                 db.jdbc.update("UPDATE equipment SET status='AVAILABLE' WHERE id=?",deviceId); change(id,status,"COMPLETED");
                 var report=new LinkedHashMap<String,Object>(); report.put("type","RETURN_INSPECTION");report.put("deviceId",deviceId);report.put("reservationId",id);report.put("inspector",user.name());report.put("condition",damaged?"DAMAGED":"GOOD");report.put("notes",in.note()==null?"":in.note());report.put("checks",in.checks()==null?List.of():in.checks());
-                if(damaged) {
+                                if(damaged) {
                     maintenanceOrderId=Db.number(createMaintenanceInternal(deviceId,user,"归还异常",in.note()),"id");
                     report.put("maintenanceOrderId",maintenanceOrderId);
                 }
@@ -162,6 +167,7 @@ public class LabService {
         if(maintenanceOrderId!=null) result.put("maintenanceOrderId",maintenanceOrderId);
         return result;
     }
+
     private void requireStatus(String actual,String expected) { if(!actual.equals(expected)) throw new ApiException(409,"记录已处理或状态不允许，请刷新"); }
     private void approval(long id,Auth.User user,String decision,String note) { db.jdbc.update("INSERT INTO approval_record(reservation_id,actor_id,decision,note,created_at) VALUES(?,?,?,?,?)",id,user.id(),decision,note==null?"":note,Db.now()); }
     public List<Map<String,Object>> loans(Auth.User user) {
@@ -169,6 +175,7 @@ public class LabService {
         String overdue=dbKind.equals("mysql")?"fn_overdue_minutes(l.due_at,CURRENT_TIMESTAMP)":"GREATEST(0,DATEDIFF('MINUTE',l.due_at,CURRENT_TIMESTAMP))";
         return db.rows("SELECT l.*,d.name device_name,d.code device_code,d.image_url,d.lab_id,u.name user_name,lab.name lab_name,"+overdue+" overdue_minutes FROM loan l JOIN equipment d ON d.id=l.device_id JOIN app_user u ON u.id=l.user_id JOIN laboratory lab ON lab.id=d.lab_id WHERE l.returned_at IS NULL"+where+" ORDER BY l.due_at LIMIT 100",args.toArray());
     }
+
     public List<Map<String,Object>> maintenance(Auth.User user) {
         return db.rows("SELECT m.*,d.name device_name,d.image_url,d.lab_id,l.name lab_name,u.name reporter_name FROM maintenance_order m JOIN equipment d ON d.id=m.device_id JOIN laboratory l ON l.id=d.lab_id JOIN app_user u ON u.id=m.reporter_id"+(user.staff()&&!user.admin()?" WHERE d.lab_id="+user.labId():"")+" ORDER BY m.created_at DESC LIMIT 100");
     }

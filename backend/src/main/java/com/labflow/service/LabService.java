@@ -4,12 +4,15 @@ import com.labflow.auth.Auth;
 import com.labflow.database.Db;
 import com.labflow.error.ApiException;
 import com.labflow.model.RequestModels.ActionInput;
+
+
+import com.labflow.model.RequestModels.DeviceInput;
+import com.labflow.model.RequestModels.MaintenanceInput;
 import com.labflow.model.RequestModels.ReservationInput;
 import com.labflow.model.RequestModels.RolesInput;
 import com.labflow.model.RequestModels.UserInput;
+import com.labflow.report.Reports;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.time.*;
 import java.util.*;
@@ -21,10 +24,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class LabService {
     private final Db db;
-    private final ObjectMapper json;
+
+    private final Reports reports;
     private final Auth auth;
     @Value("${app.db-kind}") String dbKind;
-    public LabService(Db db,ObjectMapper json,Auth auth) { this.db=db; this.json=json; this.auth=auth; }
+    public LabService(Db db,Reports reports,Auth auth) { this.db=db; this.reports=reports; this.auth=auth; }
+
     public Map<String,Object> references() { return Map.of("categories",db.rows("SELECT * FROM category ORDER BY id"),"labs",db.rows("SELECT * FROM laboratory ORDER BY id"),"tags",db.rows("SELECT * FROM tag ORDER BY id")); }
     public Map<String,Object> devices(String search,Long category,String status,int page,int size) {
         page=Math.max(0,page); size=Math.clamp(size,1,30);
@@ -44,6 +49,17 @@ public class LabService {
         result.put("upcoming",db.rows("SELECT id,start_at,end_at,status FROM "+Db.shard(id)+" WHERE device_id=? AND end_at>? AND status IN ('APPROVED','BORROWED') ORDER BY start_at LIMIT 8",id,Db.now()));
         result.put("tags",db.jdbc.queryForList("SELECT t.name FROM tag t JOIN equipment_tag et ON et.tag_id=t.id WHERE et.equipment_id=?",String.class,id));
         return result;
+    }
+    @Transactional public Map<String,Object> saveDevice(Long id,DeviceInput in,Auth.User user) {
+        user.manage(in.labId());
+        if(id!=null) user.manage(Db.number(device(id),"lab_id"));
+        String image=id==null?"/assets/oscilloscope.svg":device(id).get("image_url").toString();
+        if(in.imageId()!=null) image=db.one("SELECT url FROM attachment WHERE id=? AND user_id=?",in.imageId(),user.id()).get("url").toString();
+        if(id==null) id=db.insert("INSERT INTO equipment(code,name,model,category_id,lab_id,status,description,image_url,created_at) VALUES(?,?,?,?,?,'AVAILABLE',?,?,?)",in.code(),in.name(),in.model(),in.categoryId(),in.labId(),in.description(),image,Db.now());
+        else db.jdbc.update("UPDATE equipment SET code=?,name=?,model=?,category_id=?,lab_id=?,description=?,image_url=? WHERE id=?",in.code(),in.name(),in.model(),in.categoryId(),in.labId(),in.description(),image,id);
+        db.jdbc.update("DELETE FROM equipment_tag WHERE equipment_id=?",id);
+        if(in.tagIds()!=null) for(long tag:new HashSet<>(in.tagIds())) db.jdbc.update("INSERT INTO equipment_tag(equipment_id,tag_id) VALUES(?,?)",id,tag);
+        activity(user,"更新了设备 · "+in.name(),"device"); return device(id);
     }
     private String scope(Auth.User user,List<Object> args,String alias) {
         if(user.admin()) return "";
@@ -137,11 +153,11 @@ public class LabService {
                 if(updated!=1) throw new ApiException(409,"当前预约没有待归还的借用记录");
                 db.jdbc.update("UPDATE equipment SET status='AVAILABLE' WHERE id=?",deviceId); change(id,status,"COMPLETED");
                 var report=new LinkedHashMap<String,Object>(); report.put("type","RETURN_INSPECTION");report.put("deviceId",deviceId);report.put("reservationId",id);report.put("inspector",user.name());report.put("condition",damaged?"DAMAGED":"GOOD");report.put("notes",in.note()==null?"":in.note());report.put("checks",in.checks()==null?List.of():in.checks());
-                if(damaged) {
-                    maintenanceOrderId=openReturnMaintenanceOrder(deviceId, user, in.note());
+                                if(damaged) {
+                    maintenanceOrderId=Db.number(createMaintenanceInternal(deviceId,user,"归还异常",in.note()),"id");
                     report.put("maintenanceOrderId",maintenanceOrderId);
                 }
-                returnReportId=enqueueReturnReport(report);
+                returnReportId=reports.enqueue(report);
             }
             default -> throw new ApiException(400,"不支持的操作");
         }
@@ -151,21 +167,6 @@ public class LabService {
         if(maintenanceOrderId!=null) result.put("maintenanceOrderId",maintenanceOrderId);
         return result;
     }
-    private String enqueueReturnReport(Map<String, Object> report) {
-        String id = UUID.randomUUID().toString();
-        var now = Db.now();
-        report.put("_id", id);
-        report.put("createdAt", now.toString());
-        report.put("schemaVersion", 1);
-        try {
-            db.jdbc.update(
-                "INSERT INTO report_outbox(id,payload,delivery_status,attempts,created_at) VALUES(?,?,'PENDING',0,?)",
-                id, json.writeValueAsString(report), now);
-        } catch (JsonProcessingException exception) {
-            throw new ApiException(400, "报告格式不正确");
-        }
-        return id;
-    }
 
     private void requireStatus(String actual,String expected) { if(!actual.equals(expected)) throw new ApiException(409,"记录已处理或状态不允许，请刷新"); }
     private void approval(long id,Auth.User user,String decision,String note) { db.jdbc.update("INSERT INTO approval_record(reservation_id,actor_id,decision,note,created_at) VALUES(?,?,?,?,?)",id,user.id(),decision,note==null?"":note,Db.now()); }
@@ -174,13 +175,56 @@ public class LabService {
         String overdue=dbKind.equals("mysql")?"fn_overdue_minutes(l.due_at,CURRENT_TIMESTAMP)":"GREATEST(0,DATEDIFF('MINUTE',l.due_at,CURRENT_TIMESTAMP))";
         return db.rows("SELECT l.*,d.name device_name,d.code device_code,d.image_url,d.lab_id,u.name user_name,lab.name lab_name,"+overdue+" overdue_minutes FROM loan l JOIN equipment d ON d.id=l.device_id JOIN app_user u ON u.id=l.user_id JOIN laboratory lab ON lab.id=d.lab_id WHERE l.returned_at IS NULL"+where+" ORDER BY l.due_at LIMIT 100",args.toArray());
     }
-    private long openReturnMaintenanceOrder(long deviceId, Auth.User user, String description) {
+
+    public List<Map<String,Object>> maintenance(Auth.User user) {
+        return db.rows("SELECT m.*,d.name device_name,d.image_url,d.lab_id,l.name lab_name,u.name reporter_name FROM maintenance_order m JOIN equipment d ON d.id=m.device_id JOIN laboratory l ON l.id=d.lab_id JOIN app_user u ON u.id=m.reporter_id"+(user.staff()&&!user.admin()?" WHERE d.lab_id="+user.labId():"")+" ORDER BY m.created_at DESC LIMIT 100");
+    }
+    @Transactional public Map<String,Object> createMaintenance(MaintenanceInput in,Auth.User user) {
+        var d=lockDevice(in.deviceId()); user.manage(Db.number(d,"lab_id"));
+        if(d.get("status").equals("BORROWED")) throw new ApiException(409,"设备正在借出，请先办理归还验收");
+        return createMaintenanceInternal(in.deviceId(),user,in.faultType(),in.description());
+    }
+    private Map<String,Object> createMaintenanceInternal(long deviceId,Auth.User user,String type,String description) {
         if(db.count("SELECT COUNT(*) FROM maintenance_order WHERE device_id=? AND status<>'COMPLETED'",deviceId)>0) throw new ApiException(409,"该设备已有未完成工单");
-        long id=db.insert("INSERT INTO maintenance_order(device_id,reporter_id,fault_type,description,status,created_at) VALUES(?,?,?,?,'OPEN',?)",deviceId,user.id(),"归还异常",description,Db.now());
+        long id=db.insert("INSERT INTO maintenance_order(device_id,reporter_id,fault_type,description,status,created_at) VALUES(?,?,?,?,'OPEN',?)",deviceId,user.id(),type,description,Db.now());
         db.jdbc.update("UPDATE equipment SET status='MAINTENANCE' WHERE id=?",deviceId);
         var affected=db.rows("SELECT id,status FROM "+Db.shard(deviceId)+" WHERE device_id=? AND status='APPROVED' AND end_at>? FOR UPDATE",deviceId,Db.now());
         for(var r:affected) change(Db.number(r,"id"),"APPROVED","RESCHEDULE_REQUIRED");
-        activity(user,"提交维修工单 · "+device(deviceId).get("name"),"maintenance");return id;
+        activity(user,"提交维修工单 · "+device(deviceId).get("name"),"maintenance");return db.one("SELECT * FROM maintenance_order WHERE id=?",id);
+    }
+    @Transactional public Map<String,Object> maintenanceAction(long id,ActionInput in,Auth.User user) {
+        var original=db.one("SELECT * FROM maintenance_order WHERE id=?",id);
+        var d=lockDevice(Db.number(original,"device_id")); user.manage(Db.number(d,"lab_id"));
+        var m=db.one("SELECT * FROM maintenance_order WHERE id=? FOR UPDATE",id);
+        if(in.action().equals("start")) { requireStatus(m.get("status").toString(),"OPEN");db.jdbc.update("UPDATE maintenance_order SET status='IN_PROGRESS' WHERE id=?",id); }
+        else if(in.action().equals("complete")) {
+            requireStatus(m.get("status").toString(),"IN_PROGRESS");
+            if(in.note()==null||in.note().isBlank()) throw new ApiException(400,"请填写维修结果");
+            var report=new LinkedHashMap<String,Object>(); report.put("type","MAINTENANCE");report.put("deviceId",d.get("id"));report.put("orderId",id);report.put("technician",user.name());report.put("resolution",in.note());report.put("checks",in.checks()==null?List.of():in.checks());
+            String reportId=reports.enqueue(report);
+            db.jdbc.update("UPDATE maintenance_order SET status='COMPLETED',completed_at=?,resolution=?,report_id=? WHERE id=?",Db.now(),in.note(),reportId,id);
+            db.jdbc.update("UPDATE equipment SET status='AVAILABLE' WHERE id=?",d.get("id"));
+        } else throw new ApiException(400,"不支持的操作");
+        activity(user,(in.action().equals("start")?"开始检修":"完成维修")+" · "+d.get("name"),"maintenance"); return db.one("SELECT * FROM maintenance_order WHERE id=?",id);
+    }
+    public Map<String,Object> dashboard(Auth.User user) {
+        Map<String,Object> result=new LinkedHashMap<>();
+        result.put("totalDevices",db.count("SELECT COUNT(*) FROM equipment"));result.put("availableDevices",db.count("SELECT COUNT(*) FROM equipment WHERE status='AVAILABLE'"));
+        var args=new ArrayList<Object>();String scope=scope(user,args,"r");
+        result.put("pendingReservations",db.count("SELECT COUNT(*) FROM reservation_all r JOIN equipment d ON d.id=r.device_id WHERE r.status='PENDING'"+scope,args.toArray()));
+        result.put("activeLoans",loans(user).size()); result.put("maintenanceDevices",db.count("SELECT COUNT(*) FROM equipment WHERE status='MAINTENANCE'"));
+        result.put("recentActivity",user.staff()?db.rows("SELECT a.*,u.name actor_name FROM activity a LEFT JOIN app_user u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 6"):db.rows("SELECT a.*,u.name actor_name FROM activity a LEFT JOIN app_user u ON u.id=a.actor_id WHERE a.actor_id=? ORDER BY a.id DESC LIMIT 6",user.id()));
+        result.put("loans",loans(user)); return result;
+    }
+    public Map<String,Object> stats(Auth.User user) {
+        user.requireStaff(); var args=new ArrayList<Object>();String filter="";
+        if(!user.admin()) { filter=" AND d.lab_id=?";args.add(user.labId()); }
+        var crossArgs=new ArrayList<Object>();crossArgs.add(Db.now().toLocalDate().withDayOfMonth(1).minusMonths(5).atStartOfDay());crossArgs.addAll(args);
+        return Map.of("categories",db.rows("SELECT c.name category_name,COUNT(*) count FROM equipment d JOIN category c ON c.id=d.category_id WHERE 1=1"+filter+" GROUP BY c.name ORDER BY count DESC",args.toArray()),
+            "monthly",db.rows("SELECT YEAR(l.borrowed_at) yr,MONTH(l.borrowed_at) mo,c.name category_name,COUNT(*) count FROM loan l JOIN equipment d ON d.id=l.device_id JOIN category c ON c.id=d.category_id WHERE l.borrowed_at>=?"+filter+" GROUP BY YEAR(l.borrowed_at),MONTH(l.borrowed_at),c.name ORDER BY yr,mo",crossArgs.toArray()),
+            "faults",db.rows("SELECT lab.name lab_name,m.fault_type,COUNT(*) count FROM maintenance_order m JOIN equipment d ON d.id=m.device_id JOIN laboratory lab ON lab.id=d.lab_id WHERE 1=1"+filter+" GROUP BY lab.name,m.fault_type",args.toArray()),
+            "usage",db.rows("SELECT d.name,COUNT(l.id) count FROM equipment d LEFT JOIN loan l ON l.device_id=d.id WHERE 1=1"+filter+" GROUP BY d.id,d.name ORDER BY count DESC LIMIT 6",args.toArray()),
+            "shards",List.of(Map.of("name","reservation_0","count",db.count("SELECT COUNT(*) FROM reservation_0")),Map.of("name","reservation_1","count",db.count("SELECT COUNT(*) FROM reservation_1")),Map.of("name","reservation_2","count",db.count("SELECT COUNT(*) FROM reservation_2")),Map.of("name","reservation_3","count",db.count("SELECT COUNT(*) FROM reservation_3"))));
     }
     public List<Map<String,Object>> users(Auth.User user) {
         user.requireAdmin(); var rows=db.rows("SELECT u.id,u.name,u.username,u.managed_lab_id,l.name lab_name FROM app_user u LEFT JOIN laboratory l ON l.id=u.managed_lab_id ORDER BY u.id");

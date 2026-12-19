@@ -19,6 +19,18 @@ public final class RequestModels {
 
     public record Demo(@NotBlank String username) {}
 
+
+    public record DeviceInput(
+        @NotBlank @Size(max = 30) String code,
+        @NotBlank @Size(max = 100) String name,
+        @NotBlank @Size(max = 100) String model,
+        @Positive long categoryId,
+        @Positive long labId,
+        @NotNull @Size(max = 1000) String description,
+        Long imageId,
+        List<Long> tagIds
+    ) {}
+
     public record ReservationInput(
         @Positive long deviceId,
         @NotNull LocalDateTime startAt,
@@ -32,6 +44,14 @@ public final class RequestModels {
         String condition,
         List<Map<String, Object>> checks
     ) {}
+
+
+    public record MaintenanceInput(
+        @Positive long deviceId,
+        @NotBlank @Size(max = 40) String faultType,
+        @NotBlank @Size(max = 1000) String description
+    ) {}
+
 
     public record RolesInput(@NotEmpty List<String> roles, Long labId) {}
 

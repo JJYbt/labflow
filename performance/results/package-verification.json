@@ -1,0 +1,16 @@
+{
+  "testedOn": "2026-11-13",
+  "result": "PASS",
+  "entrypoint": "start.bat --server.port=8082",
+  "runtime": "bundled Windows Java 21",
+  "database": "H2 file database in a separate test directory",
+  "checks": [
+    "Server started from the final packaged JAR",
+    "Admin login returned a session",
+    "Authenticated device page returned six items",
+    "Homepage returned LabFlow HTML",
+    "Bundled JavaScript contains the final report viewer",
+    "Bundled equipment SVG returned successfully",
+    "HTML, CSS and JavaScript in JAR match source files byte for byte"
+  ]
+}

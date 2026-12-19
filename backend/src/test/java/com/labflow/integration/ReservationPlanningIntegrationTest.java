@@ -92,6 +92,26 @@ class ReservationPlanningIntegrationTest {
         assertEquals(1, db.count("SELECT COUNT(*) FROM reservation_all WHERE purpose=?", "重复提交检查"));
     }
 
+    @Test void retryAfterApprovalAndProposalExpiryReturnsExistingReservationOnlyToOwner() throws Exception {
+        var owner = login("student");
+        var other = login("student2");
+        String purpose = "已审批草案重试";
+        String proposal = propose(7, Db.now().plusDays(12), purpose, owner);
+        String path = "/reservation-proposals/" + proposal + "/confirm";
+        long id = read(request(path, null, owner).andExpect(status().isOk()))
+            .required("reservationId").asLong();
+        approve(id, login("admin"));
+        assertEquals(1, db.jdbc.update("UPDATE reservation_proposal SET expires_at=? WHERE id=?",
+            Db.now().minusMinutes(1), proposal));
+
+        request(path, null, other).andExpect(status().isNotFound());
+        JsonNode retry = read(request(path, null, owner).andExpect(status().isOk()));
+        assertEquals(id, retry.required("reservationId").asLong());
+        assertEquals("APPROVED", retry.required("status").asText());
+        assertEquals(1, db.count("SELECT COUNT(*) FROM reservation_all WHERE purpose=?", purpose));
+        assertEquals(1, db.count("SELECT COUNT(*) FROM approval_record WHERE reservation_id=?", id));
+    }
+
     @Test void confirmationRechecksStaleSlotsAndExpiredProposals() throws Exception {
         var student = login("student");
         var admin = login("admin");
@@ -115,6 +135,8 @@ class ReservationPlanningIntegrationTest {
         request("/reservations/" + id + "/actions", Map.of("action","approve"), manager)
             .andExpect(status().isForbidden());
         assertEquals("PENDING", db.one("SELECT status FROM " + Db.shard(id) + " WHERE id=?", id).get("status"));
+        assertEquals(0, db.count("SELECT COUNT(*) FROM approval_record WHERE reservation_id=?", id));
+        assertEquals(0, db.count("SELECT COUNT(*) FROM state_audit WHERE reservation_id=?", id));
         approve(id, admin);
     }
 

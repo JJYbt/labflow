@@ -1,0 +1,6 @@
+USE labflow_modular;
+
+CREATE TABLE IF NOT EXISTS id_sequence (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    marker VARCHAR(20) NOT NULL
+) ENGINE=InnoDB;

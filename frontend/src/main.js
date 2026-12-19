@@ -1,38 +1,53 @@
+import { syncNotices, markRead } from './pages/overview/components/activity-list.js';
+import { changeDue } from './pages/loans/components/due-dialog.js';
+import { loansPage } from './pages/loans/components/loan-list.js';
 import { api } from './services/api.js';
-import { account, demoLogin, logout, restoreSession, showLogin } from './pages/auth.js';
-import { admin, profileRole, state } from './state.js';
-import { loadBookingDevices } from './pages/booking-devices.js';
+import { account, demoLogin, logout, restoreSession, showLogin } from './pages/auth/index.js';
+import { admin, profileRole, staff, state } from './state.js';
+import { detail, editDevice, loadUnits, loadDevices, toggleFavorite } from './pages/devices/index.js';
 import { navs, shell } from './components/layout.js';
-import { loadLoans, returnLoan } from './pages/loans.js';
+import { loadLoans, returnLoan } from './pages/loans/index.js';
+import {
+    addMaintenance,
+    loadMaintenance,
+    maintenanceAction,
+    showReport,
+} from './pages/maintenance/index.js';
+import { loadOverview, showNotifications } from './pages/overview/index.js';
 import {
     downloadReservations,
     guide,
     loadReservations,
     reservationAction,
     reserve,
-} from './pages/reservations.js';
+} from './pages/reservations/index.js';
+import { downloadStatistics, loadStatistics } from './pages/statistics/index.js';
 import { dialog } from './components/dialog.js';
 import { empty } from './components/page.js';
 import { esc } from './utils/escape.js';
 import { toast } from './components/toast.js';
-import { createUserModal, loadUsers, roleModal } from './pages/users.js';
+import { createUserModal, loadUsers, roleModal } from './pages/users/index.js';
 
 const app = document.querySelector('#app');
 const pageLoaders = new Map([
-    ['devices', loadBookingDevices],
+    ['devices', loadDevices], ['units', loadUnits],
+    ['overview', loadOverview],
     ['reservations', loadReservations],
     ['loans', loadLoans],
+    ['maintenance', loadMaintenance],
+    ['stats', loadStatistics],
     ['users', loadUsers],
 ]);
 
 async function go(route) {
-    if (route === 'users' && !admin()) {
+    if ((route === 'users' && !admin()) || (route === 'stats' && !staff())) {
         route = 'devices';
     }
+    if (['devices','units'].includes(route) && staff() && !admin()) route='overview';
     state.route = route;
     const epoch = ++state.epoch;
     document.querySelectorAll('[data-nav]').forEach((button) => {
-        button.classList.toggle('active', button.dataset.nav === route);
+        button.classList.toggle('active', button.dataset.nav === (route==='units'?'devices':route));
     });
     document.querySelector('.sidebar')?.classList.remove('mobile-open');
     document.querySelector('#breadcrumb-current').textContent =
@@ -41,7 +56,10 @@ async function go(route) {
     page.innerHTML = '<div class="loading"><span class="loader"></span> 正在加载…</div>';
     try {
         const html = (await pageLoaders.get(route)?.()) ?? '';
-        if (epoch === state.epoch) page.innerHTML = `<div class="page">${html}</div>`;
+        if (epoch === state.epoch) {
+            page.innerHTML = `<div class="page">${html}</div>`;
+            syncNotices();
+        }
     } catch (error) {
         if (epoch === state.epoch) {
             page.innerHTML = empty(
@@ -54,6 +72,7 @@ async function go(route) {
 }
 
 async function refresh() {
+    state.dashboard = await api('/dashboard');
     const searchActive = document.activeElement?.id === 'global-search';
     shell(app, go);
     await go(state.route);
@@ -65,7 +84,8 @@ async function refresh() {
 }
 
 async function loadWorkspace() {
-    state.refs = await api('/references');
+    Object.assign(state,{route:'overview',loanTab:0,resPage:0,resStatus:'ALL',page:0,category:0,search:'',status:'ALL',month:null});
+    [state.refs, state.dashboard] = await Promise.all([api('/references'), api('/dashboard')]);
     shell(app, go);
     await go(state.route);
 }
@@ -82,6 +102,8 @@ async function switchUser(button) {
 }
 
 document.addEventListener('click', async (event) => {
+    const row=event.target.closest('[data-record]');
+    if(row) markRead(row.dataset.record);
     const nav = event.target.closest('[data-nav]');
     if (nav) {
         if (dialog.open) dialog.close();
@@ -95,6 +117,24 @@ document.addEventListener('click', async (event) => {
     const id = Number(button.dataset.id);
     try {
         switch (action) {
+            case 'read':
+                markRead(button.dataset.key);
+                break;
+            case 'loan-tab':
+                state.loanTab=id;
+                document.querySelector('#page .page').innerHTML=loansPage();
+                break;
+            case 'units':
+                state.unitFilter=button.dataset.filter||state.lastDevices.find(d=>d.id===id).units.map(u=>u.id);
+                await go('units');
+                break;
+            case 'month':
+                state.month=button.dataset.month;
+                await go('stats');
+                break;
+            case 'reschedule':
+                await reserve(Number(button.dataset.device), refresh, id);
+                break;
             case 'close':
                 dialog.close();
                 break;
@@ -110,30 +150,73 @@ document.addEventListener('click', async (event) => {
             case 'account':
                 account();
                 break;
+            case 'category':
+                state.category = id;
+                state.page = 0;
+                await go('devices');
+                break;
             case 'page':
                 if (kind === 'devices') state.page = Number(button.dataset.page);
                 else state.resPage = Number(button.dataset.page);
                 await go(kind);
+                break;
+            case 'view':
+                state.view = button.dataset.view;
+                await go('devices');
+                break;
+            case 'clear-search':
+                state.search = '';
+                state.page = 0;
+                document.querySelector('#global-search').value = '';
+                await go('devices');
                 break;
             case 'res-status':
                 state.resStatus = button.dataset.status;
                 state.resPage = 0;
                 await go('reservations');
                 break;
+            case 'favorite':
+                toggleFavorite(id, button);
+                break;
+            case 'detail':
+                await detail(id);
+                break;
             case 'reserve':
                 await reserve(id, refresh);
+                break;
+            case 'add-device':
+                await editDevice(undefined, refresh);
+                break;
+            case 'edit-device':
+                await editDevice(id, refresh);
                 break;
             case 'reservation-action':
                 reservationAction(id, operation, refresh);
                 break;
+            case 'due':
+                changeDue(id, refresh);
+                break;
             case 'return-loan':
                 returnLoan(id, refresh);
+                break;
+            case 'add-maintenance':
+                await addMaintenance(refresh);
+                break;
+            case 'maintenance-action':
+                maintenanceAction(id, operation, refresh);
                 break;
             case 'add-user':
                 createUserModal(refresh);
                 break;
             case 'roles':
                 roleModal(id, refresh);
+                break;
+            case 'report':
+                await showReport(button.dataset.id);
+                break;
+            case 'notifications':
+                await updateInbox();
+                showNotifications();
                 break;
             case 'switch-user':
                 await switchUser(button);
@@ -144,10 +227,21 @@ document.addEventListener('click', async (event) => {
             case 'export-reservations':
                 downloadReservations();
                 break;
+            case 'export-stats':
+                downloadStatistics();
+                break;
         }
     } catch (error) {
         toast(error.message, true);
         button.disabled = false;
+    }
+});
+
+document.addEventListener('change', (event) => {
+    if (event.target.id === 'device-status') {
+        state.status = event.target.value;
+        state.page = 0;
+        go('devices');
     }
 });
 
@@ -177,4 +271,13 @@ async function boot() {
     }
 }
 
+async function updateInbox(){
+    const token=state.token;
+    if(!token || !document.querySelector('.topbar')) return;
+    const data=await api('/dashboard');
+    if(token!==state.token) return;
+    state.dashboard=data;
+    syncNotices();
+}
+setInterval(()=>{if(!document.hidden) updateInbox().catch(()=>{});},60000);
 boot();

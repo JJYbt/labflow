@@ -43,7 +43,8 @@ public class Seed implements CommandLineRunner {
         db.jdbc.update("INSERT INTO loan(reservation_id,device_id,user_id,borrowed_at,due_at) VALUES(?,4,3,?,?)",borrowed,now.minusHours(1),now.plusHours(3));db.jdbc.update("UPDATE equipment SET status='BORROWED' WHERE id=4");
         seedReservation(1,3,now.plusMinutes(30),now.plusHours(2),"PENDING","模拟电路信号采集实验");seedReservation(3,4,now.plusDays(1).withHour(9),now.plusDays(1).withHour(12),"PENDING","机械结构原型制作");seedReservation(2,3,now.plusDays(1).withHour(14),now.plusDays(1).withHour(16),"PENDING","显微观察与图像记录");
         seedReservation(6,4,now.plusMinutes(20),now.plusHours(2),"APPROVED","电源稳定性测试");
-        db.jdbc.update("INSERT INTO activity(actor_id,message,kind,created_at) VALUES(3,'申请预约 · 数字示波器','reservation',?),(1,'登记借出 · 紫外可见分光光度计','reservation',?)",now.minusMinutes(5),now.minusHours(1));
+        db.jdbc.update("INSERT INTO maintenance_order(device_id,reporter_id,fault_type,description,status,created_at) VALUES(8,1,'机械故障','运行时出现异常振动，已暂停使用等待检查。','OPEN',?)",now.minusHours(4));db.jdbc.update("UPDATE equipment SET status='MAINTENANCE' WHERE id=8");
+        db.jdbc.update("INSERT INTO activity(actor_id,message,kind,created_at) VALUES(3,'申请预约 · 数字示波器','reservation',?),(1,'登记借出 · 紫外可见分光光度计','reservation',?),(2,'提交维修工单 · 高速台式离心机','maintenance',?)",now.minusMinutes(5),now.minusHours(1),now.minusHours(4));
     }
     private long seedReservation(long device,long user,LocalDateTime start,LocalDateTime end,String status,String purpose) {
         long id=db.nextReservationId(device);db.jdbc.update("INSERT INTO "+Db.shard(id)+"(id,device_id,user_id,start_at,end_at,purpose,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",id,device,user,start,end,purpose,status,start.minusHours(2),start);return id;

@@ -1,6 +1,7 @@
 package com.labflow.upload;
 
 import com.labflow.auth.Auth;
+import com.labflow.config.AppPaths;
 import com.labflow.database.Db;
 import com.labflow.error.ApiException;
 
@@ -16,7 +17,7 @@ import org.springframework.web.multipart.MultipartFile;
 @Service
 public class Uploads {
     private final Path directory; private final Db db;
-    public Uploads(Db db,@Value("${app.data-dir}") String dir) throws Exception {this.db=db;directory=Path.of(dir,"uploads").toAbsolutePath();Files.createDirectories(directory);}
+    public Uploads(Db db,@Value("${app.data-dir:}") String dir) throws Exception {this.db=db;directory=AppPaths.uploadsDir(dir);Files.createDirectories(directory);}
     public Map<String,Object> save(MultipartFile file,Auth.User user) throws Exception {
         user.requireStaff();
         if(file.isEmpty()||file.getSize()>5*1024*1024) throw new ApiException(400,"请选择 5 MB 以内的 PNG 或 JPEG 图片");

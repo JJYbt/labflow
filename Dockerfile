@@ -9,5 +9,5 @@ WORKDIR /app
 RUN mkdir -p /app/data && chown -R 10001:10001 /app
 COPY --from=build /src/backend/target/labflow-1.0.0.jar /app/labflow.jar
 USER 10001
-EXPOSE 8080
+EXPOSE 8081
 ENTRYPOINT ["java","-jar","/app/labflow.jar"]

@@ -2,7 +2,8 @@ package com.labflow.database;
 
 import com.labflow.error.ApiException;
 
-import java.sql.*;
+import java.sql.Statement;
+import java.sql.Timestamp;
 import java.time.*;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -19,18 +20,23 @@ public class Db {
     public long nextReservationId(long deviceId) { return insert("INSERT INTO id_sequence(marker) VALUES (?)", "reservation") * 4 + Math.floorMod(deviceId,4); }
     public long insert(String sql, Object... args) {
         var keys = new GeneratedKeyHolder();
-        jdbc.update(c -> { var s = c.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS); for(int i=0;i<args.length;i++) s.setObject(i+1,args[i]); return s; }, keys);
+        jdbc.update(connection -> {
+            var statement = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
+            for (int i = 0; i < args.length; i++) {
+                statement.setObject(i + 1, args[i]);
+            }
+            return statement;
+        }, keys);
         return Objects.requireNonNull(keys.getKey()).longValue();
     }
     public List<Map<String,Object>> rows(String sql, Object... args) {
         return jdbc.query(sql, (rs, i) -> {
             Map<String,Object> row = new LinkedHashMap<>();
             for(int n=1;n<=rs.getMetaData().getColumnCount();n++) {
-                Object value=rs.getObject(n);
-                if(value instanceof Timestamp t) value=t.toLocalDateTime().toString();
-                if(value instanceof LocalDateTime t) value=t.toString();
-                if(value instanceof Clob c) value=c.getSubString(1,(int)c.length());
-                row.put(rs.getMetaData().getColumnLabel(n).toLowerCase(Locale.ROOT),value);
+                Object value = rs.getObject(n);
+                if (value instanceof Timestamp) value = rs.getObject(n, LocalDateTime.class);
+                if (value instanceof LocalDateTime time) value = time.toString();
+                row.put(rs.getMetaData().getColumnLabel(n).toLowerCase(Locale.ROOT), value);
             }
             return row;
         },args);

@@ -7,16 +7,17 @@ import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.ActiveProfiles;
 import java.net.URI;
 import java.net.http.*;
 import java.util.*;
 import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+@ActiveProfiles("test")
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT)
-@TestPropertySource(properties={"spring.datasource.url=jdbc:h2:mem:labflowtest;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1","app.data-dir=./target/test-data","app.demo=true","app.reports=file","app.db-kind=h2"})
 class LabFlowIntegrationTest {
+
     @LocalServerPort int port;
     @Autowired ObjectMapper json;
     @Autowired Db db;
@@ -64,7 +65,8 @@ class LabFlowIntegrationTest {
         assertEquals("AVAILABLE",db.one("SELECT status FROM equipment WHERE id=9").get("status"));
         assertEquals(1,db.count("SELECT COUNT(*) FROM loan WHERE reservation_id=? AND returned_at IS NOT NULL",id));
         assertEquals(409,call("POST","/reservations/"+id+"/actions",Map.of("action","return","condition","GOOD"),admin).status);
-        assertTrue(db.count("SELECT COUNT(*) FROM report_outbox WHERE payload LIKE ?","%\"reservationId\":"+id+"%")>0);
+        assertTrue(db.count("SELECT COUNT(*) FROM equipment_report WHERE payload LIKE ?","%\"reservationId\":"+id+"%")>0);
+        assertEquals(3, db.count("SELECT COUNT(*) FROM state_audit WHERE reservation_id=?", id));
     }
     @Test void repairInvalidatesApprovedBookingsAndRestoresAvailability() throws Exception {
         var admin=login("admin");var start=Db.now().plusDays(4);
@@ -75,5 +77,58 @@ class LabFlowIntegrationTest {
         assertEquals(200,call("POST","/maintenance/"+mid+"/actions",Map.of("action","start"),admin).status);
         assertEquals(200,call("POST","/maintenance/"+mid+"/actions",Map.of("action","complete","note","重新校准，复测通过"),admin).status);
         assertEquals("AVAILABLE",db.one("SELECT status FROM equipment WHERE id=10").get("status"));
+    }
+
+    @Test void studentRepairRequiresLabApproval() throws Exception {
+        var student=login("student");
+        var manager=login("manager3");
+        var created=call("POST","/maintenance",Map.of("deviceId",2,"faultType","光学故障","description","目镜模糊"),student);
+        assertEquals(200,created.status);
+        var path="/maintenance/"+created.body.get("id").asLong()+"/actions";
+        assertEquals("AVAILABLE",db.one("SELECT status FROM equipment WHERE id=2").get("status"));
+        assertTrue(call("GET","/maintenance",null,manager).body.toString().contains("目镜模糊"));
+        assertFalse(call("GET","/maintenance",null,login("student2")).body.toString().contains("目镜模糊"));
+        assertEquals(403,call("POST",path,Map.of("action","start"),login("manager")).status);
+        assertEquals(200,call("POST",path,Map.of("action","start"),manager).status);
+        assertEquals("MAINTENANCE",db.one("SELECT status FROM equipment WHERE id=2").get("status"));
+        assertEquals(200,call("POST",path,Map.of("action","complete","note","复测通过"),manager).status);
+    }
+
+    @Test void overdueOwnerCanReturnButCannotExtend() throws Exception {
+        var student=login("student");
+        var other=login("student2");
+        var id=db.count("SELECT reservation_id FROM loan WHERE device_id=4 AND returned_at IS NULL");
+        var path="/reservations/"+id;
+        var newTime=Map.of("dueAt",Db.now().plusHours(4).toString());
+        assertEquals(403,call("POST",path+"/due",newTime,other).status);
+        assertEquals(200,call("POST",path+"/due",newTime,student).status);
+        db.jdbc.update("UPDATE loan SET due_at=? WHERE reservation_id=?",Db.now().minusMinutes(1),id);
+        assertEquals(409,call("POST",path+"/due",newTime,student).status);
+        assertTrue(call("GET","/loans",null,login("manager3")).body.toString().contains("LF-004"));
+        var body=Map.of("action","return","condition","GOOD");
+        assertEquals(403,call("POST",path+"/actions",body,other).status);
+        assertEquals(200,call("POST",path+"/actions",body,student).status);
+        for(var row:call("GET","/loans",null,student).body) assertEquals(3,row.get("user_id").asInt());
+    }
+
+    @Test void monthlyDetailsAndReschedulingRespectScope() throws Exception {
+        var student=login("student");
+        var month=java.time.YearMonth.from(Db.now().minusMonths(1));
+        var url="/stats/month?month="+month;
+        assertEquals(403,call("GET",url,null,student).status);
+        var rows=call("GET",url,null,login("manager3"));
+        assertEquals(200,rows.status);
+        assertFalse(rows.body.isEmpty());
+        for(var row:rows.body) {
+            assertTrue(row.get("borrowed_at").asText().startsWith(month.toString()));
+            assertEquals(3,db.count("SELECT lab_id FROM equipment WHERE code=?",row.get("code").asText()));
+        }
+        var start=Db.now().plusDays(4);
+        var input=Map.of("deviceId",12,"startAt",start.toString(),"endAt",start.plusHours(1).toString(),"purpose","样本检测");
+        long id=call("POST","/reservations",input,student).body.get("id").asLong();
+        var path="/reservations/"+id+"/reschedule";
+        assertEquals(403,call("POST",path,input,login("student2")).status);
+        assertEquals(200,call("POST",path,input,student).status);
+        assertEquals("CANCELLED",db.one("SELECT status FROM "+Db.shard(id)+" WHERE id=?",id).get("status"));
     }
 }

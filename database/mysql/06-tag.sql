@@ -1,0 +1,6 @@
+USE labflow_modular;
+
+CREATE TABLE IF NOT EXISTS tag (
+    id BIGINT PRIMARY KEY,
+    name VARCHAR(40) NOT NULL UNIQUE
+) ENGINE=InnoDB;

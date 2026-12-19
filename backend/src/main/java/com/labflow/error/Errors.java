@@ -19,8 +19,6 @@ public class Errors {
     ResponseEntity<?> validation(Exception e) { return ResponseEntity.badRequest().body(Map.of("message","请检查输入内容、日期和必填项")); }
     @ExceptionHandler(MaxUploadSizeExceededException.class) ResponseEntity<?> size(Exception e) { return ResponseEntity.badRequest().body(Map.of("message","图片不能超过 5 MB")); }
     @ExceptionHandler(DataAccessException.class) ResponseEntity<?> database(DataAccessException e) {
-        var cause=e.getMostSpecificCause();
-        if(cause instanceof java.sql.SQLException s && "45000".equals(s.getSQLState())) return ResponseEntity.status(409).body(Map.of("message",s.getMessage()));
         LoggerFactory.getLogger(Errors.class).error("Database operation failed",e);
         return ResponseEntity.status(409).body(Map.of("message","操作未完成：数据已变化或不满足约束，请刷新后重试"));
     }

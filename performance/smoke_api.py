@@ -1,7 +1,7 @@
 """使用标准库验证真实 HTTP 接口；会新增独立的 QA 设备与业务记录。"""
 import argparse,base64,concurrent.futures,datetime,json,struct,time,urllib.request,urllib.error,zlib
 from pathlib import Path
-p=argparse.ArgumentParser();p.add_argument('--base',default='http://127.0.0.1:8080');p.add_argument('--require-large-data',action='store_true');p.add_argument('--output',default='performance/results/api-smoke.json');args=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--base',default='http://127.0.0.1:8081');p.add_argument('--require-large-data',action='store_true');p.add_argument('--output',default='performance/results/api-smoke.json');args=p.parse_args()
 evidence=[]
 def call(method,path,body=None,token=None):
     headers={}
@@ -19,6 +19,7 @@ def login(username):
     expect('login '+username,status==200);return body['token']
 try:
     status,meta=call('GET','/meta');expect('API reachable',status==200,meta)
+    expect('MySQL backend and reports',meta.get('database')=='mysql' and meta.get('reports')=='mysql')
     expect('unauthenticated access blocked',call('GET','/devices')[0]==401)
     admin,student,manager=login('admin'),login('student'),login('manager')
     expect('student role cannot administer users',call('GET','/users',token=student)[0]==403)
@@ -34,9 +35,20 @@ try:
     stamp=str(int(time.time()))
     device_input={'code':'QA-'+stamp,'name':'接口验收专用设备','model':'QA-TEST','categoryId':1,'labId':3,'description':'自动测试生成，用于验证权限、并发、归还与维修。','imageId':upload['id'],'tagIds':[1,2]}
     status,device=call('POST','/devices',device_input,admin);expect('device creation',status==200,device.get('id'));did=device['id']
-    now=datetime.datetime.now();start=now+datetime.timedelta(minutes=30);end=start+datetime.timedelta(hours=2)
+    now=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).replace(tzinfo=None);start=now+datetime.timedelta(minutes=30);end=start+datetime.timedelta(hours=2)
     booking={'deviceId':did,'startAt':start.isoformat(timespec='seconds'),'endAt':end.isoformat(timespec='seconds'),'purpose':'真实数据库并发审批验收'}
-    status,first=call('POST','/reservations',booking,student);expect('booking creation',status==200);rid1=first['id']
+    status,proposal=call('POST','/reservation-proposals',booking,student)
+    expect('reservation proposal',status==200)
+    confirm_path=f'/reservation-proposals/{proposal["proposalId"]}/confirm'
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        confirmations=list(pool.map(lambda _:call('POST',confirm_path,token=student),range(2)))
+    expect('concurrent confirmations create one booking',all(code==200 for code,_ in confirmations)
+           and confirmations[0][1]==confirmations[1][1],confirmations)
+    rid1=confirmations[0][1]['reservationId']
+    status,bookings=call('GET',f'/reservations?deviceId={did}',token=student)
+    expect('one booking at the original local time',status==200 and bookings['total']==1
+           and bookings['items'][0]['id']==rid1
+           and datetime.datetime.fromisoformat(bookings['items'][0]['start_at'])==start.replace(microsecond=0))
     status,second=call('POST','/reservations',booking,student);rid2=second['id'];expect('pending requests may overlap',status==200)
     expect('manager cannot approve other laboratory',call('POST',f'/reservations/{rid1}/actions',{'action':'approve'},manager)[0]==403)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
@@ -54,12 +66,27 @@ try:
     expect('repair started',call('POST',f'/maintenance/{order["id"]}/actions',{'action':'start'},admin)[0]==200)
     status,completed=call('POST',f'/maintenance/{order["id"]}/actions',{'action':'complete','note':'完成校准与复测，恢复使用','checks':[{'name':'复测','passed':True}]},admin)
     expect('repair completed',status==200 and completed['status']=='COMPLETED')
-    for attempt in range(25):
-        status,report=call('GET','/reports/'+completed['report_id'],token=admin)
-        if status==200:break
-        time.sleep(1)
-    expect('report delivered and read from configured store',status==200 and report.get('type')=='MAINTENANCE',{'store':meta['reports'],'reportId':completed['report_id']})
+    status,report=call('GET','/reports/'+completed['report_id'],token=admin)
+    expect('report is immediately available from MySQL',status==200 and report.get('type')=='MAINTENANCE',{'store':meta['reports'],'reportId':completed['report_id']})
     expect('equipment restored',call('GET',f'/devices/{did}',token=admin)[1]['status']=='AVAILABLE')
+    scope=login('manager3')
+    status,repair=call('POST','/maintenance',{'deviceId':did,'faultType':'校准异常','description':'学生报修测试'},student)
+    expect('student submits repair',status==200)
+    expect('manager sees scoped repair',any(m['id']==repair['id'] for m in call('GET','/maintenance',token=scope)[1]))
+    repair_path=f'/maintenance/{repair["id"]}/actions'
+    expect('unrelated lab cannot process repair',call('POST',repair_path,{'action':'start'},manager)[0]==403)
+    expect('assigned lab accepts repair',call('POST',repair_path,{'action':'start'},scope)[0]==200)
+    expect('assigned lab closes repair',call('POST',repair_path,{'action':'complete','note':'校准完成'},scope)[0]==200)
+    status,other=call('POST','/reservations',booking,student)
+    path=f'/reservations/{other["id"]}/actions'
+    expect('assigned manager approves',call('POST',path,{'action':'approve'},scope)[0]==200)
+    expect('approval visible to borrower',any(r['id']==other['id'] and r['status']=='APPROVED' for r in call('GET','/dashboard',token=student)[1]['updates']))
+    expect('assigned manager checks out',call('POST',path,{'action':'borrow'},scope)[0]==200)
+    expect('adjust return time',call('POST',path.replace('/actions','/due'),{'dueAt':(end+datetime.timedelta(hours=1)).isoformat(timespec='seconds')},student)[0]==200)
+    expect('owner self return',call('POST',path,{'action':'return','condition':'GOOD'},student)[0]==200)
+    month_path='/stats/month?month='+now.strftime('%Y-%m')
+    expect('monthly details scoped',sum(r['code']==device_input['code'] for r in call('GET',month_path,token=scope)[1])==2
+           and not any(r['code']==device_input['code'] for r in call('GET',month_path,token=manager)[1]))
     stats=call('GET','/stats',token=admin)[1]
     expect('cross analysis available',isinstance(stats['monthly'],list) and len(stats['monthly'])>0)
     if args.require_large_data:expect('each shard >= 100000 rows',all(s['count']>=100000 for s in stats['shards']),stats['shards'])

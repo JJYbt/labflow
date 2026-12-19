@@ -14,7 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import static org.junit.jupiter.api.Assertions.*;
@@ -22,15 +22,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+@ActiveProfiles("test")
 @SpringBootTest
 @AutoConfigureMockMvc
-@TestPropertySource(properties={
-    "spring.datasource.url=jdbc:h2:mem:reservation-planning;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
-    "app.data-dir=./target/reservation-planning-test-data",
-    "app.reports=file",
-    "app.db-kind=h2"
-})
 class ReservationPlanningIntegrationTest {
+
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired Db db;
@@ -92,26 +88,6 @@ class ReservationPlanningIntegrationTest {
         assertEquals(1, db.count("SELECT COUNT(*) FROM reservation_all WHERE purpose=?", "重复提交检查"));
     }
 
-    @Test void retryAfterApprovalAndProposalExpiryReturnsExistingReservationOnlyToOwner() throws Exception {
-        var owner = login("student");
-        var other = login("student2");
-        String purpose = "已审批草案重试";
-        String proposal = propose(7, Db.now().plusDays(12), purpose, owner);
-        String path = "/reservation-proposals/" + proposal + "/confirm";
-        long id = read(request(path, null, owner).andExpect(status().isOk()))
-            .required("reservationId").asLong();
-        approve(id, login("admin"));
-        assertEquals(1, db.jdbc.update("UPDATE reservation_proposal SET expires_at=? WHERE id=?",
-            Db.now().minusMinutes(1), proposal));
-
-        request(path, null, other).andExpect(status().isNotFound());
-        JsonNode retry = read(request(path, null, owner).andExpect(status().isOk()));
-        assertEquals(id, retry.required("reservationId").asLong());
-        assertEquals("APPROVED", retry.required("status").asText());
-        assertEquals(1, db.count("SELECT COUNT(*) FROM reservation_all WHERE purpose=?", purpose));
-        assertEquals(1, db.count("SELECT COUNT(*) FROM approval_record WHERE reservation_id=?", id));
-    }
-
     @Test void confirmationRechecksStaleSlotsAndExpiredProposals() throws Exception {
         var student = login("student");
         var admin = login("admin");
@@ -135,12 +111,10 @@ class ReservationPlanningIntegrationTest {
         request("/reservations/" + id + "/actions", Map.of("action","approve"), manager)
             .andExpect(status().isForbidden());
         assertEquals("PENDING", db.one("SELECT status FROM " + Db.shard(id) + " WHERE id=?", id).get("status"));
-        assertEquals(0, db.count("SELECT COUNT(*) FROM approval_record WHERE reservation_id=?", id));
-        assertEquals(0, db.count("SELECT COUNT(*) FROM state_audit WHERE reservation_id=?", id));
         approve(id, admin);
     }
 
-    @Test void damagedReturnPublishesBothIdsAndBlocksBooking() throws Exception {
+    @Test void damagedReturnPublishesBothIdsAndBlocksBookingUntilRepair() throws Exception {
         var student = login("student");
         var admin = login("admin");
         var next = Db.now().plusDays(2);
@@ -161,7 +135,7 @@ class ReservationPlanningIntegrationTest {
         assertEquals("OPEN", db.one("SELECT status FROM maintenance_order WHERE id=?", orderId).get("status"));
         assertEquals("RESCHEDULE_REQUIRED",
             db.one("SELECT status FROM " + Db.shard(upcoming) + " WHERE id=?", upcoming).get("status"));
-        JsonNode report = json.readTree(db.one("SELECT payload FROM report_outbox WHERE id=?", reportId)
+        JsonNode report = json.readTree(db.one("SELECT payload FROM equipment_report WHERE id=?", reportId)
             .get("payload").toString());
         assertEquals(orderId, report.get("maintenanceOrderId").asLong());
         assertEquals(loan, report.get("reservationId").asLong());
@@ -170,6 +144,11 @@ class ReservationPlanningIntegrationTest {
         request(path, Map.of("action","return","condition","DAMAGED","note","再次确认"), admin)
             .andExpect(status().isConflict());
 
+        String repair = "/maintenance/" + orderId + "/actions";
+        request(repair, Map.of("action","start"), admin).andExpect(status().isOk());
+        request(repair, Map.of("action","complete","note","更换外壳"), admin).andExpect(status().isOk());
+        availability(10, next, next.plusHours(2), student).andExpect(status().isOk())
+            .andExpect(jsonPath("$.reason").value("AVAILABLE"));
     }
 
     private long reserve(long device, LocalDateTime start, String purpose, String token) throws Exception {

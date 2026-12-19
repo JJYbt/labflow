@@ -1,5 +1,12 @@
 import { state } from '../state.js';
 
+const localDev = ['localhost', '127.0.0.1'].includes(location.hostname) && location.port === '5173';
+const backend = window.LABFLOW_API ?? (localDev ? 'http://127.0.0.1:8081' : '');
+
+export function imageUrl(path) {
+    return path?.startsWith('/uploads/') ? backend + path : path;
+}
+
 export async function api(path, options = {}) {
     const headers = {
         ...(state.token ? { Authorization: 'Bearer ' + state.token } : {}),
@@ -12,7 +19,7 @@ export async function api(path, options = {}) {
     }
     let response;
     try {
-        response = await fetch((window.LABFLOW_API || '') + '/api' + path, {
+        response = await fetch(backend + '/api' + path, {
             ...options,
             headers,
             body,

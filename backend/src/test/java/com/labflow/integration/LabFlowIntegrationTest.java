@@ -75,8 +75,31 @@ class LabFlowIntegrationTest {
         long mid=call("POST","/maintenance",Map.of("deviceId",10,"faultType","校准异常","description","温度测量漂移"),admin).body.get("id").asLong();
         assertEquals("RESCHEDULE_REQUIRED",db.one("SELECT status FROM "+Db.shard(rid)+" WHERE id=?",rid).get("status"));
         assertEquals(200,call("POST","/maintenance/"+mid+"/actions",Map.of("action","start"),admin).status);
+        assertEquals(400,call("POST","/maintenance/"+mid+"/actions",Map.of("action","complete","note","复测失败",
+            "checks",List.of(Map.of("name","功能复测","passed",false))),admin).status);
+        assertEquals("IN_PROGRESS",db.one("SELECT status FROM maintenance_order WHERE id=?",mid).get("status"));
+        assertEquals("MAINTENANCE",db.one("SELECT status FROM equipment WHERE id=10").get("status"));
         assertEquals(200,call("POST","/maintenance/"+mid+"/actions",Map.of("action","complete","note","重新校准，复测通过"),admin).status);
         assertEquals("AVAILABLE",db.one("SELECT status FROM equipment WHERE id=10").get("status"));
+    }
+
+    @Test void corruptedPngReturnsBadRequestWithoutAttachment() throws Exception {
+        var admin=login("admin");
+        long before=db.count("SELECT COUNT(*) FROM attachment");
+        String boundary="LabFlowCorruptImageTest";
+        var bytes=new java.io.ByteArrayOutputStream();
+        bytes.write(("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"broken.png\"\r\n"
+            +"Content-Type: image/png\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        // A valid PNG signature with missing image data triggers the decoder error path.
+        bytes.write(new byte[]{(byte)137,80,78,71,13,10,26,10});
+        bytes.write(("\r\n--"+boundary+"--\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var req=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/uploads"))
+            .header("Authorization","Bearer "+admin)
+            .header("Content-Type","multipart/form-data; boundary="+boundary)
+            .POST(HttpRequest.BodyPublishers.ofByteArray(bytes.toByteArray())).build();
+        var response=client.send(req,HttpResponse.BodyHandlers.ofString());
+        assertEquals(400,response.statusCode());
+        assertEquals(before,db.count("SELECT COUNT(*) FROM attachment"));
     }
 
     @Test void studentRepairRequiresLabApproval() throws Exception {

@@ -10,6 +10,27 @@ export async function inventory(){
     }
 }
 
+// 维修建单专用查询：让后端先筛选 AVAILABLE，再逐页读取全部匹配设备。
+// 通用 inventory() 继续返回全部设备，避免影响设备资源页面及其他调用方。
+export async function availableInventory(){
+    const items=[];
+    const pageSize=30;
+    let total=Number.POSITIVE_INFINITY;
+    for(let page=0;items.length<total;page++){
+        const data=await api(`/devices?status=AVAILABLE&page=${page}&size=${pageSize}`);
+        const pageItems=Array.isArray(data?.items)?data.items:[];
+        items.push(...pageItems.filter(device=>device.status==='AVAILABLE'));
+
+        const reportedTotal=Number(data?.total);
+        if(Number.isFinite(reportedTotal)&&reportedTotal>=0) total=reportedTotal;
+        else if(pageItems.length<pageSize) total=items.length;
+
+        // 防御异常分页响应，避免后端数据异常时无限请求。
+        if(pageItems.length===0||pageItems.length<pageSize) break;
+    }
+    return items;
+}
+
 export function groups(items){
     const grouped=new Map();
     for(const unit of items){

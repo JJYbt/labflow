@@ -1,4 +1,4 @@
-import { inventory } from '../../devices/components/inventory.js';
+import { availableInventory, inventory } from '../../devices/components/inventory.js';
 import { api } from '../../../services/api.js';
 import { admin, staff, state } from '../../../state.js';
 import { esc } from '../../../utils/escape.js';
@@ -6,9 +6,12 @@ import { formModal } from '../../../components/dialog.js';
 import { toast } from '../../../components/toast.js';
 
 export async function addMaintenance(onSaved) {
-    const items=await inventory();
+    const items = staff()
+        ? await availableInventory()
+        : await inventory();
+    // 保留原有角色规则：工作人员只能选择本实验室设备；管理员可跨实验室选择。
     const devices = items.filter(
-        (d) => !staff() ? d.status!=='MAINTENANCE' : d.status === 'AVAILABLE' && (admin() || d.lab_id === state.user.labId)
+        (d) => !staff() ? d.status !== 'MAINTENANCE' : d.status === 'AVAILABLE' && (admin() || d.lab_id === state.user.labId)
     );
     if (!devices.length) return toast('当前没有可提交工单的设备', true);
     formModal(

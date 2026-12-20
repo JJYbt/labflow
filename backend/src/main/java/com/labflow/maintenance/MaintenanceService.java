@@ -50,6 +50,9 @@ public class MaintenanceService {
     public Map<String, Object> createMaintenance(MaintenanceInput input, Auth.User user) {
         var device = devices.lockDevice(input.deviceId());
         if (user.staff()) user.manage(Db.number(device, "lab_id"));
+        if ("MAINTENANCE".equals(device.get("status"))) {
+            throw new ApiException(409, "设备正在维修，请勿重复提交工单");
+        }
         if (user.staff() && device.get("status").equals("BORROWED")) {
             throw new ApiException(409, "设备正在借出，请先办理归还验收");
         }
@@ -119,6 +122,11 @@ public class MaintenanceService {
     private void completeOrder(long orderId, long deviceId, ActionInput input, Auth.User user) {
         if (input.note() == null || input.note().isBlank()) {
             throw new ApiException(400, "请填写维修结果");
+        }
+        // 兼容未提供检查项目的旧接口调用；明确未通过的复测不得恢复设备。
+        if (input.checks() != null && input.checks().stream()
+                .anyMatch(check -> check == null || !Boolean.TRUE.equals(check.get("passed")))) {
+            throw new ApiException(400, "维修复测未通过，不能恢复设备使用");
         }
         var report = new LinkedHashMap<String, Object>();
         report.put("type", "MAINTENANCE");

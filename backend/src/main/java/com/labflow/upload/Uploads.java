@@ -7,6 +7,7 @@ import com.labflow.error.ApiException;
 
 import java.awt.*;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 import javax.imageio.ImageIO;
@@ -28,6 +29,8 @@ public class Uploads {
                 if(!format.equalsIgnoreCase("PNG")&&!format.equalsIgnoreCase("JPEG")) throw new ApiException(400,"只支持 PNG 和 JPEG 图片");
                 if((long)reader.getWidth(0)*reader.getHeight(0)>20_000_000) throw new ApiException(400,"图片像素过大，请压缩后上传");source=reader.read(0);
             } finally {reader.dispose();}
+        } catch (IOException e) {
+            throw new ApiException(400,"图片已损坏或无法解码，请重新选择 PNG 或 JPEG 图片");
         }
         String id=UUID.randomUUID().toString();
         ImageIO.write(scale(source,1600),"jpg",directory.resolve(id+".jpg").toFile());

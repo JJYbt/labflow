@@ -1,0 +1,39 @@
+name: labflow-modular
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: labflow_modular
+      MYSQL_USER: labflow
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-labflow_modular_dev_password}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-labflow_modular_root_password}
+      TZ: Asia/Shanghai
+    ports: ["127.0.0.1:3307:3306"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./database/mysql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql --protocol=TCP -h127.0.0.1 -ulabflow labflow_modular -e 'SELECT 1 FROM equipment_report LIMIT 1; SELECT 1 FROM reservation_all LIMIT 1'"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+  app:
+    build: .
+    ports: ["127.0.0.1:8081:8081"]
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      MYSQL_URL: jdbc:mysql://mysql:3306/labflow_modular?characterEncoding=UTF-8&connectionTimeZone=Asia/Shanghai&rewriteBatchedStatements=true
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-labflow_modular_dev_password}
+      APP_DATA_DIR: /app/data
+      APP_DEMO: "true"
+      TZ: Asia/Shanghai
+    volumes:
+      - app-data:/app/data
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+volumes:
+  mysql-data:
+  app-data:

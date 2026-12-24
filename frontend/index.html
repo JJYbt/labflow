@@ -7,10 +7,54 @@
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/workspace.css">
+  <link rel="stylesheet" href="/src/pages/auth/login.css">
 </head>
 <body>
   <div id="app"><div class="boot"><div class="boot-mark">L<span>↗</span></div><h2>LabFlow</h2><p>正在连接你的实验室…</p><span class="loader"></span></div></div>
   <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
   <div id="toasts" class="toasts" aria-live="polite"></div>
-  <script type="module" src="./src/main.js"></script>
+  <script type="module">
+    // 模块链接失败时 main.js 无法执行，启动错误需要在入口页面处理。
+    const boot = document.querySelector('.boot');
+    const message = boot.querySelector('p');
+    const retryKey = 'labflow-module-retry';
+    function showRetry() {
+      if (!boot.isConnected) return;
+      message.textContent = '页面资源加载失败，请检查前端服务后重试。';
+      const button = document.createElement('button');
+      button.className = 'btn btn-primary';
+      button.textContent = '重新加载';
+      button.onclick = () => location.reload();
+      boot.querySelector('.loader')?.replaceWith(button);
+    }
+
+    const timer = setTimeout(showRetry, 15000);
+    try {
+      await import('./src/main.js?v=20261224.2');
+      sessionStorage.removeItem(retryKey);
+    } catch (error) {
+      console.error('LabFlow 启动失败', error);
+      try {
+        if (sessionStorage.getItem(retryKey)) {
+          showRetry();
+        } else {
+          // 仅重取本页加载过的同源脚本和样式，保留登录凭证和已读记录。
+          sessionStorage.setItem(retryKey, '1');
+          message.textContent = '正在更新页面资源…';
+          const files = new Set(performance.getEntriesByType('resource')
+            .map(entry => entry.name)
+            .filter(url => url.startsWith(location.origin + '/') && /\.(js|css)(\?|$)/.test(url)));
+          await Promise.allSettled([...files].map(async url => {
+            const response = await fetch(url, {cache: 'reload', signal: AbortSignal.timeout(6000)});
+            if (response.ok) await response.arrayBuffer();
+          }));
+          location.reload();
+        }
+      } catch {
+        showRetry();
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  </script>
 </body></html>

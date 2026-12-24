@@ -32,12 +32,15 @@ td,th,.device-kicker,.device-model,.device-location,.table-device small,.legend,
 .summary b {font-size:28px}
 .stock:hover {background:#cbede5}
 .status.AVAILABLE,.status.COMPLETED {color:#087464}
+.status.OVERDUE {color:#ad1c35;background:#ffe6eb;font-weight:700}
 .status.MAINTENANCE,.status.RESCHEDULE_REQUIRED,.status.无可用 {color:#ad3848;background:#fff0ef}
 .kanban-column {background:#e6edf5}
 .loan-tabs {margin-bottom:20px}
 .loan-card .table-device {padding:0;background:none;text-align:left}
 .loan-card.late {border-color:#f3c4be}
 .loan-card.late .loan-bottom strong {color:#b13140}
+.loan-card.late .loan-bottom {gap:10px;flex-wrap:wrap}
+.return-hint {font-size:12px;color:#a72c3b;white-space:normal;line-height:1.6}
 .stack .loan-card {padding:14px;box-shadow:none;margin-top:10px}
 .stack .loan-card img {width:55px;height:50px}
 .feed-panel {align-self:start;max-height:75vh;overflow:auto}
@@ -52,6 +55,7 @@ td,th,.device-kicker,.device-model,.device-location,.table-device small,.legend,
 .notice.repair span {background:#f3ecff;color:#7445bf}
 .unread {cursor:pointer}
 .bell-dot,.tab.unread:after,tr.unread td:first-child strong:before {content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#ed525b;margin:0 5px}
+.bell-dot {position:absolute;top:4px;right:4px;margin:0;box-shadow:0 0 0 1.5px white;pointer-events:none}
 .bell-dot[hidden] {display:none}
 .tabs {overflow-x:auto;max-width:100%}
 .tab {white-space:nowrap}
@@ -79,3 +83,17 @@ td,th,.device-kicker,.device-model,.device-location,.table-device small,.legend,
     .donut-wrap {flex-wrap:wrap}
     .kanban-column {min-height:0}
 }
+
+.catalog-panel .panel-title {margin-bottom:10px}
+.catalog-stats {color:#536981;font-size:13px;line-height:1.7}
+.catalog-buttons {margin-top:20px;display:flex;gap:10px;flex-wrap:wrap}
+.loan-summary td:last-child,.loan-summary th:last-child {text-align:right}
+.loan-summary td {font-size:14px}
+.loan-summary button {font-size:16px;font-variant-numeric:tabular-nums}
+.loan-summary tr:first-child button {color:#b83237}
+.record-heading {flex-wrap:wrap}
+.record-heading .filter-tools {flex-wrap:wrap}
+.record-table td {font-variant-numeric:tabular-nums}
+.record-table small {display:block;margin-top:5px;color:#637994}
+.record-table th,.record-table td {padding:14px 10px}
+.record-table td strong {color:#243b53;font-weight:600}

@@ -46,9 +46,9 @@ public class ReservationService {
             queryArgs.addAll(args);queryArgs.add(offset+size);
         }
         String candidates=String.join(" UNION ALL ",branches);
-        String from=" FROM ("+candidates+") r JOIN equipment d ON d.id=r.device_id JOIN app_user u ON u.id=r.user_id JOIN laboratory lab ON lab.id=d.lab_id";
+        String from=" FROM ("+candidates+") r JOIN equipment d ON d.id=r.device_id JOIN app_user u ON u.id=r.user_id JOIN laboratory lab ON lab.id=d.lab_id LEFT JOIN loan l ON l.reservation_id=r.id";
         queryArgs.add(size);queryArgs.add(offset);
-        return Map.of("items",db.rows("SELECT r.*,d.name device_name,d.image_url,d.code device_code,d.lab_id,u.name user_name,lab.name lab_name"+from+" ORDER BY r.created_at DESC,r.id DESC LIMIT ? OFFSET ?",queryArgs.toArray()),"total",total,"page",page,"size",size);
+        return Map.of("items",db.rows("SELECT r.*,l.due_at,d.name device_name,d.image_url,d.code device_code,d.lab_id,u.name user_name,lab.name lab_name"+from+" ORDER BY r.created_at DESC,r.id DESC LIMIT ? OFFSET ?",queryArgs.toArray()),"total",total,"page",page,"size",size);
     }
     @Transactional public Map<String,Object> reserve(ReservationInput in,Auth.User user) {
         return submitReservation(in,user,devices.lockDevice(in.deviceId()));
@@ -64,7 +64,7 @@ public class ReservationService {
         ReservationState.requireStatus(current.get("status").toString(),"BORROWED");
         var start=Db.time(current,"start_at");
         var now=Db.now();
-        if (!Db.time(current,"end_at").isAfter(now)) throw new ApiException(409,"已逾期，请直接归还");
+        if (!Db.time(current,"end_at").isAfter(now)) throw new ApiException(409,"已到期，请联系所属实验室管理员确认归还");
         if (!due.isAfter(now) || !due.isAfter(start) || due.isAfter(start.plusDays(7)) || due.getNano()!=0)
             throw new ApiException(400,"应还时间应晚于当前和开始时间，总预约时长最多 7 天");
         if (db.count("SELECT COUNT(*) FROM "+table+

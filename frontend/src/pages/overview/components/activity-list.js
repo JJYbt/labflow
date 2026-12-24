@@ -3,6 +3,7 @@ import { labels } from '../../../constants/labels.js';
 import { esc } from '../../../utils/escape.js';
 import { fmt } from '../../../utils/date.js';
 import { modal, dialog } from '../../../components/dialog.js';
+import { overdue, requiresLabManager, reservationStatus } from '../../loans/return-policy.js';
 
 const storage = () => 'labflow-read-' + state.user.id + '-' + [...state.user.roles].sort().join('-')+'-'+state.user.labId;
 const seen = () => new Set(JSON.parse(localStorage.getItem(storage()) || '[]'));
@@ -15,12 +16,12 @@ function notices() {
     for (const l of loans) {
         const diff = Date.parse(l.due_at+'+08:00') - Date.now();
         if (diff > 24*3600000) continue;
-        const late = diff < 0;
+        const late = overdue(l);
         out.push({key:`due_${l.id}_${l.due_at}_${late}`,type:late?'late':'soon',
-            label:late?'已逾期':'即将到期', title:`${staff()?l.user_name+' · ':''}${l.device_name} ${l.device_code}`, time:l.due_at});
+            label:late?'已逾期':'即将到期', title:`${staff()?l.user_name+' · ':''}${l.device_name} ${l.device_code}${requiresLabManager(l)?'，请联系'+l.lab_name+'管理员确认归还':''}`, time:l.due_at});
     }
     const events = updates.map(r=>({key:recordKey(r),type:r.status==='APPROVED'?'ok':'booking',
-        label:r.status==='APPROVED'?'审批通过':labels[r.status],
+        label:r.status==='APPROVED'?'审批通过':labels[reservationStatus(r)],
         title:`${staff()?r.borrower+' · ':''}${r.name} ${r.code} · #${r.id}`,time:r.updated_at}));
     for(const m of repairs) events.push({key:'m_'+m.id+'_'+m.status,type:'repair',label:'维修 · '+labels[m.status],
         title:`${staff()?m.reporter+' · ':''}${m.name} ${m.code}`,time:m.completed_at||m.created_at});

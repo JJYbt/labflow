@@ -11,7 +11,6 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -25,12 +24,31 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @SpringBootTest
 @AutoConfigureMockMvc
-@TestPropertySource(properties = "app.demo=false")
 class UserManagementIntegrationTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired Db db;
+
+    @Test void publicRegistrationOnlyCreatesStudents() throws Exception {
+        String password = "New-student-2026";
+        var input = Map.of("username","  freshstudent  ","name","新同学","password",password,
+            "roles",List.of("ADMIN","MANAGER"),"labId",1);
+        mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(input))).andExpect(status().isCreated())
+            .andExpect(jsonPath("$.username").value("freshstudent"))
+            .andExpect(jsonPath("$.password").doesNotExist())
+            .andExpect(jsonPath("$.passwordHash").doesNotExist());
+        login("freshstudent",password).andExpect(status().isOk())
+            .andExpect(jsonPath("$.user.roles.length()").value(1))
+            .andExpect(jsonPath("$.user.roles[0]").value("STUDENT"))
+            .andExpect(jsonPath("$.user.labId").isEmpty());
+        mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(input))).andExpect(status().isConflict());
+        mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("username","short","name","李同学","password","123"))))
+            .andExpect(status().isBadRequest());
+    }
 
     @Test void administratorCreatesAccountThatCanLogInWithAssignedRoles() throws Exception {
         String admin = tokenFor("admin");

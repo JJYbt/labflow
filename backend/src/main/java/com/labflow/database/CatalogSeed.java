@@ -9,7 +9,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 @Component
 @Order(3)
-@ConditionalOnProperty(name="app.demo", havingValue="true", matchIfMissing=true)
+@ConditionalOnProperty(name="app.seed-samples", havingValue="true")
 public class CatalogSeed implements CommandLineRunner {
     private final Db db;
     public CatalogSeed(Db db) { this.db = db; }

@@ -25,8 +25,7 @@ public class DeviceController {
 
     @GetMapping("/references")
     Object references(HttpServletRequest request) {
-        auth.user(request);
-        return devices.references();
+        return devices.references(auth.user(request));
     }
 
     @GetMapping("/devices")
@@ -36,14 +35,12 @@ public class DeviceController {
                 @RequestParam(defaultValue = "ALL") String status,
                 @RequestParam(defaultValue = "0") int page,
                 @RequestParam(defaultValue = "6") int size) {
-        auth.user(request);
-        return devices.devices(search, category, status, page, size);
+        return devices.devices(auth.user(request), search, category, status, page, size);
     }
 
     @GetMapping("/devices/{id}")
     Object detail(@PathVariable long id, HttpServletRequest request) {
-        auth.user(request);
-        return devices.deviceDetail(id);
+        return devices.deviceDetail(auth.user(request), id);
     }
 
     @PostMapping("/devices")

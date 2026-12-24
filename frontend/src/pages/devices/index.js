@@ -1,4 +1,6 @@
-import { state } from '../../state.js';
+import { api } from '../../services/api.js';
+import { labInventory } from './components/lab-inventory.js';
+import { state, staff, admin } from '../../state.js';
 import { devicesPage } from './components/device-list.js';
 import { inventory,groups } from './components/inventory.js';
 import { unitList } from './components/unit-list.js';
@@ -7,7 +9,17 @@ export { toggleFavorite } from './components/device-card.js';
 export { detail } from './components/device-details.js';
 export { editDevice } from './components/device-form.js';
 
+export function queryLabDevices() {
+    const params = new URLSearchParams({page:state.page, size:10, search:state.search, status:state.status});
+    return api('/devices?' + params);
+}
+
 export async function loadDevices(){
+    if (staff() && !admin()) {
+        const [data, dashboard] = await Promise.all([queryLabDevices(), api('/dashboard')]);
+        state.dashboard = dashboard;
+        return labInventory(data);
+    }
     const items=await inventory();
     state.inventory=items;
     const list=groups(items);

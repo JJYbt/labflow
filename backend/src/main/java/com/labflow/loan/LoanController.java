@@ -5,6 +5,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RequestParam;
 
 @RestController
 @RequestMapping("/api")
@@ -20,6 +21,12 @@ public class LoanController {
     @GetMapping("/loans")
     Object list(HttpServletRequest request) {
         var user=auth.user(request);
-        return loans.list(user,!user.staff());
+        return loans.list(user, !user.staff() || user.admin());
+    }
+
+    @GetMapping("/loans/history")
+    Object history(HttpServletRequest request, @RequestParam(defaultValue="0") int page,
+                   @RequestParam(defaultValue="ALL") String scope) {
+        return loans.history(auth.user(request), page, scope);
     }
 }

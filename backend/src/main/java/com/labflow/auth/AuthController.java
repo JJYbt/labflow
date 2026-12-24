@@ -1,9 +1,9 @@
 package com.labflow.auth;
 
-import com.labflow.error.ApiException;
+import com.labflow.user.UserService;
 import java.util.Map;
-import java.util.Set;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,25 +16,22 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 public class AuthController {
     private final Auth auth;
-    private final boolean demoEnabled;
+    private final UserService users;
 
-    public AuthController(Auth auth, @Value("${app.demo}") boolean demoEnabled) {
+    public AuthController(Auth auth, UserService users) {
         this.auth = auth;
-        this.demoEnabled = demoEnabled;
+        this.users = users;
+    }
+
+    @PostMapping("/auth/register")
+    @ResponseStatus(HttpStatus.CREATED)
+    Auth.User register(@Valid @RequestBody Registration body) {
+        return users.registerStudent(body);
     }
 
     @PostMapping("/auth/login")
     Object login(@Valid @RequestBody Login body) {
         return auth.login(body.username(), body.password());
-    }
-
-    @PostMapping("/auth/demo")
-    Object demo(@Valid @RequestBody Demo body) {
-        if (!demoEnabled) throw new ApiException(403, "快捷体验已关闭");
-        if (!Set.of("admin", "manager", "student", "manager2", "manager3", "manager4", "manager5").contains(body.username())) {
-            throw new ApiException(400, "无效的体验账号");
-        }
-        return auth.login(body.username(), "Labflow123!");
     }
 
     @PostMapping("/auth/logout")

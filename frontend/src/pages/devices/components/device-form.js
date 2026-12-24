@@ -5,15 +5,17 @@ import { formModal } from '../../../components/dialog.js';
 import { toast } from '../../../components/toast.js';
 
 export async function editDevice(id, onSaved) {
+    if (!state.refs.labs.length || !state.refs.categories.length) {
+        toast('请先在工作台添加' + (!state.refs.labs.length ? '实验室' : '设备分类'), true);
+        return;
+    }
     const d = id ? await api('/devices/' + id) : null;
     let imageId = null;
     const options = (items, current) =>
         items
             .map(
                 (x) =>
-                    `<option value="${x.id}" ${x.id === current ? 'selected' : ''}>${esc(
-                        x.name
-                    )}</option>`
+                    `<option value="${x.id}" ${x.id === current ? 'selected' : ''}>${esc(x.location ? x.name + " · " + x.location : x.name)}</option>`
             )
             .join('');
     formModal(
@@ -27,10 +29,10 @@ export async function editDevice(id, onSaved) {
             d?.model || ''
         )}" required maxlength="100"></div><div class="field-row"><div class="field"><label for="categoryId">设备类别</label><select id="categoryId" name="categoryId">${options(
             state.refs.categories,
-            d?.category_id
+            d?.category_id ?? state.newCategoryId
         )}</select></div><div class="field"><label for="labId">所属实验室</label><select id="labId" name="labId">${options(
             state.refs.labs.filter((l) => admin() || l.id === state.user.labId),
-            d?.lab_id
+            d?.lab_id ?? state.newLabId
         )}</select></div></div><div class="field"><label for="description">设备介绍</label><textarea id="description" name="description" maxlength="1000">${esc(
             d?.description || ''
         )}</textarea></div><div class="field"><span>设备标签</span><div>${state.refs.tags

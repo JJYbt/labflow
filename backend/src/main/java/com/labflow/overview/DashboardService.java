@@ -39,13 +39,19 @@ public class DashboardService {
             FROM maintenance_order m JOIN equipment d ON d.id=m.device_id JOIN app_user u ON u.id=m.reporter_id
             WHERE 1=1
             """ + scope.replace("r.user_id","m.reporter_id")+" ORDER BY m.id DESC LIMIT 20", parameters.toArray());
+        boolean local = user.staff() && !user.admin();
+        var deviceCounts = db.one("""
+            SELECT COUNT(*) total, COUNT(CASE WHEN status='AVAILABLE' THEN 1 END) available,
+                   COUNT(CASE WHEN status='MAINTENANCE' THEN 1 END) maintenance
+            FROM equipment
+            """ + (local ? " WHERE lab_id=?" : ""), local ? new Object[]{user.labId()} : new Object[0]);
         return Map.of(
             "updates",updates,"repairs",repairs,
-            "totalDevices", db.count("SELECT COUNT(*) FROM equipment"),
-            "availableDevices", db.count("SELECT COUNT(*) FROM equipment WHERE status='AVAILABLE'"),
+            "totalDevices", deviceCounts.get("total"),
+            "availableDevices", deviceCounts.get("available"),
             "pendingReservations", pending,
             "activeLoans", activeLoans.size(),
-            "maintenanceDevices", db.count("SELECT COUNT(*) FROM equipment WHERE status='MAINTENANCE'"),
+            "maintenanceDevices", deviceCounts.get("maintenance"),
             "recentActivity", activity.recent(user),
             "loans", activeLoans
         );

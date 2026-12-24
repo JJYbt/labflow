@@ -3,7 +3,8 @@ import { staff,state } from '../../../state.js';
 import { esc } from '../../../utils/escape.js';
 import { fmt } from '../../../utils/date.js';
 
-export const overdue=l=>!l.returned_at && Date.parse(l.due_at+'+08:00')<Date.now();
+import { overdue, requiresLabManager } from '../return-policy.js';
+export { overdue };
 export function loanCard(l){
     return `<article class="loan-card ${overdue(l)?'late':''}">
       <button class="table-device" data-action="detail" data-id="${l.device_id}"><img src="${esc(imageUrl(l.image_url))}" alt="">
@@ -12,7 +13,9 @@ export function loanCard(l){
       <div class="loan-bottom">${l.returned_at?'已归还 · '+fmt(l.returned_at):`
         <strong>${overdue(l)?'已逾期':'借用中'}</strong>
         ${!staff()&&!overdue(l)?`<button class="text-btn" data-action="due" data-id="${l.reservation_id}">改约归还时间</button>`:''}
-        <button class="btn btn-primary" data-action="return-loan" data-id="${l.reservation_id}">${staff()?'归还验收':'归还设备'}</button>`}</div></article>`;
+        ${requiresLabManager(l)
+            ? '<span class="return-hint">请联系所属实验室管理员确认归还</span>'
+            : `<button class="btn btn-primary" data-action="return-loan" data-id="${l.reservation_id}">${staff()?'归还验收':'归还设备'}</button>`}`}</div></article>`;
 }
 export function loansPage(){
     const tabs=[['全部',()=>true],['逾期未还',overdue],['正在借出',l=>!l.returned_at&&!overdue(l)]];

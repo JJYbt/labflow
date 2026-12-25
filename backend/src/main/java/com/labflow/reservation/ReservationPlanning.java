@@ -36,7 +36,7 @@ public class ReservationPlanning {
     }
 
     public Availability availability(long deviceId, LocalDateTime windowStart, LocalDateTime windowEnd,
-                                     int durationMinutes) {
+                                     int durationMinutes, Auth.User user, Long rescheduleId) {
         requireSecondPrecision(windowStart, windowEnd);
         Duration window = Duration.between(windowStart, windowEnd);
         Duration duration = Duration.ofMinutes(durationMinutes);
@@ -52,7 +52,7 @@ public class ReservationPlanning {
         LocalDateTime nextMinute = now.withSecond(0).plusMinutes(1);
         LocalDateTime cursor = windowStart.isAfter(nextMinute) ? windowStart : nextMinute;
         List<Slot> slots = new ArrayList<>();
-        for (var occupied : occupiedSlots(deviceId, cursor, windowEnd)) {
+        for (var occupied : occupiedSlots(deviceId, cursor, windowEnd, user.id(), rescheduleId)) {
             addSlots(slots, cursor, Db.time(occupied, "start_at"), duration);
             if (slots.size() == MAX_SLOTS) break;
             LocalDateTime occupiedEnd = Db.time(occupied, "end_at");
@@ -73,7 +73,7 @@ public class ReservationPlanning {
     @Transactional
     public Proposal propose(ReservationInput input, Auth.User user) {
         var device = devices.lockDevice(input.deviceId());
-        requireAvailable(input, device);
+        requireAvailable(input, device, user);
         String id = UUID.randomUUID().toString();
         LocalDateTime expiresAt = Db.now().plusMinutes(10);
         db.jdbc.update("""
@@ -96,7 +96,7 @@ public class ReservationPlanning {
         if (!Db.time(proposal, "expires_at").isAfter(Db.now()) || input.startAt().isBefore(Db.now())) {
             throw new ApiException(410, "预约草案已失效，请重新查询时段");
         }
-        requireAvailable(input, device);
+        requireAvailable(input, device, user);
         var reservation = reservations.submitReservation(input, user, device);
         db.jdbc.update("UPDATE reservation_proposal SET reservation_id=? WHERE id=?",
             Db.number(reservation, "id"), id.toString());
@@ -107,15 +107,14 @@ public class ReservationPlanning {
         return new Confirmation(Db.number(reservation, "id"), reservation.get("status").toString());
     }
 
-    private void requireAvailable(ReservationInput input, Map<String,Object> device) {
+    private void requireAvailable(ReservationInput input, Map<String,Object> device, Auth.User user) {
         ReservationService.validateReservationTimes(input);
-        requireSecondPrecision(input.startAt(), input.endAt());
         switch (unavailableReason(input.deviceId(), device)) {
             case MAINTENANCE -> throw new ApiException(409, "设备正在维修，暂时不能预约");
             case OVERDUE_LOAN -> throw new ApiException(409, "设备尚未归还，请重新选择设备");
             default -> { }
         }
-        if (!occupiedSlots(input.deviceId(), input.startAt(), input.endAt()).isEmpty()) {
+        if (!occupiedSlots(input.deviceId(), input.startAt(), input.endAt(), user.id(), null).isEmpty()) {
             throw new ApiException(409, "时段已被占用，请重新查询时段");
         }
     }
@@ -134,11 +133,16 @@ public class ReservationPlanning {
         return AvailabilityReason.AVAILABLE;
     }
 
-    private List<Map<String,Object>> occupiedSlots(long deviceId, LocalDateTime start, LocalDateTime end) {
+    private List<Map<String,Object>> occupiedSlots(long deviceId, LocalDateTime start, LocalDateTime end,
+                                                   long userId, Long rescheduleId) {
+        // 待审批只占用申请人自己的候选时段。改约时仅可忽略本人的原预约。
         return db.rows("""
             SELECT start_at,end_at FROM %s
-            WHERE device_id=? AND status IN ('APPROVED','BORROWED') AND start_at<? AND end_at>?
+            WHERE device_id=? AND start_at<? AND end_at>?
+              AND (status IN ('APPROVED','BORROWED') OR (user_id=? AND status='PENDING'))
+              AND NOT (id=? AND user_id=? AND status IN ('PENDING','APPROVED'))
             ORDER BY start_at,end_at
-            """.formatted(Db.shard(deviceId)), deviceId, end, start);
+            """.formatted(Db.shard(deviceId)), deviceId, end, start, userId,
+            rescheduleId == null ? -1L : rescheduleId, userId);
     }
 }

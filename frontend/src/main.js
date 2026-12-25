@@ -2,11 +2,13 @@ import { syncNotices, markRead } from './pages/overview/components/activity-list
 import { changeDue } from './pages/loans/components/due-dialog.js';
 import { loansPage } from './pages/loans/components/loan-list.js';
 import { api } from './services/api.js';
-import { account, demoLogin, logout, restoreSession, showLogin } from './pages/auth/index.js';
-import { admin, profileRole, staff, state } from './state.js';
-import { detail, editDevice, loadUnits, loadDevices, toggleFavorite } from './pages/devices/index.js';
+import { account, logout, restoreSession, showLogin } from './pages/auth/index.js';
+import { admin, staff, state } from './state.js';
+import { detail, editDevice, loadUnits, loadDevices, queryLabDevices, toggleFavorite } from './pages/devices/index.js';
 import { navs, shell } from './components/layout.js';
-import { loadLoans, returnLoan } from './pages/loans/index.js';
+import { addCatalogEntry } from './pages/overview/components/catalog.js';
+import { labInventory } from './pages/devices/components/lab-inventory.js';
+import { loadLoans, returnLoan, queryLoans, renderLoans } from './pages/loans/index.js';
 import {
     addMaintenance,
     loadMaintenance,
@@ -14,10 +16,13 @@ import {
     showReport,
 } from './pages/maintenance/index.js';
 import { loadOverview, showNotifications } from './pages/overview/index.js';
+import { overviewPage } from './pages/overview/components/dashboard.js';
 import {
     downloadReservations,
     guide,
     loadReservations,
+    queryReservations,
+    renderReservations,
     reservationAction,
     reserve,
 } from './pages/reservations/index.js';
@@ -39,11 +44,12 @@ const pageLoaders = new Map([
     ['users', loadUsers],
 ]);
 
+let lastPageHtml = '';
 async function go(route) {
     if ((route === 'users' && !admin()) || (route === 'stats' && !staff())) {
         route = 'devices';
     }
-    if (['devices','units'].includes(route) && staff() && !admin()) route='overview';
+    if (route === 'units' && staff() && !admin()) route='devices';
     state.route = route;
     const epoch = ++state.epoch;
     document.querySelectorAll('[data-nav]').forEach((button) => {
@@ -57,6 +63,7 @@ async function go(route) {
     try {
         const html = (await pageLoaders.get(route)?.()) ?? '';
         if (epoch === state.epoch) {
+            lastPageHtml = html;
             page.innerHTML = `<div class="page">${html}</div>`;
             syncNotices();
         }
@@ -84,21 +91,10 @@ async function refresh() {
 }
 
 async function loadWorkspace() {
-    Object.assign(state,{route:'overview',loanTab:0,resPage:0,resStatus:'ALL',page:0,category:0,search:'',status:'ALL',month:null});
+    Object.assign(state,{route:'overview',loanTab:0,loanScope:'ALL',loanPage:0,newLabId:null,newCategoryId:null,resPage:0,resStatus:'ALL',page:0,category:0,search:'',status:'ALL',month:null});
     [state.refs, state.dashboard] = await Promise.all([api('/references'), api('/dashboard')]);
     shell(app, go);
     await go(state.route);
-}
-
-async function switchUser(button) {
-    button.disabled = true;
-    await demoLogin(button.dataset.username);
-    dialog.close();
-    state.route = 'devices';
-    state.page = 0;
-    state.resPage = 0;
-    await loadWorkspace();
-    toast('已切换为' + profileRole());
 }
 
 document.addEventListener('click', async (event) => {
@@ -107,6 +103,8 @@ document.addEventListener('click', async (event) => {
     const nav = event.target.closest('[data-nav]');
     if (nav) {
         if (dialog.open) dialog.close();
+        if (admin() && nav.dataset.nav === 'loans') Object.assign(state, {loanPage:0, loanScope:'ALL'});
+        if (admin() && nav.dataset.nav === 'reservations') Object.assign(state, {resPage:0, resStatus:'ALL'});
         await go(nav.dataset.nav);
         return;
     }
@@ -120,9 +118,19 @@ document.addEventListener('click', async (event) => {
             case 'read':
                 markRead(button.dataset.key);
                 break;
+            case 'add-lab':
+            case 'add-category':
+                addCatalogEntry(action === 'add-lab', refresh);
+                break;
+            case 'loan-scope':
+                state.loanScope = button.dataset.scope;
+                state.loanPage = 0;
+                await go('loans');
+                break;
             case 'loan-tab':
                 state.loanTab=id;
-                document.querySelector('#page .page').innerHTML=loansPage();
+                lastPageHtml = loansPage();
+                document.querySelector('#page .page').innerHTML=lastPageHtml;
                 break;
             case 'units':
                 state.unitFilter=button.dataset.filter||state.lastDevices.find(d=>d.id===id).units.map(u=>u.id);
@@ -157,6 +165,7 @@ document.addEventListener('click', async (event) => {
                 break;
             case 'page':
                 if (kind === 'devices') state.page = Number(button.dataset.page);
+                else if (kind === 'loans') state.loanPage = Number(button.dataset.page);
                 else state.resPage = Number(button.dataset.page);
                 await go(kind);
                 break;
@@ -218,9 +227,6 @@ document.addEventListener('click', async (event) => {
                 await updateInbox();
                 showNotifications();
                 break;
-            case 'switch-user':
-                await switchUser(button);
-                break;
             case 'logout':
                 await logout(app, loadWorkspace);
                 break;
@@ -238,6 +244,11 @@ document.addEventListener('click', async (event) => {
 });
 
 document.addEventListener('change', (event) => {
+    if (event.target.id === 'reservation-status') {
+        state.resStatus = event.target.value;
+        state.resPage = 0;
+        go('reservations');
+    }
     if (event.target.id === 'device-status') {
         state.status = event.target.value;
         state.page = 0;
@@ -258,7 +269,6 @@ document.addEventListener('keydown', (event) => {
 
 async function boot() {
     try {
-        state.meta = await api('/meta');
         await restoreSession();
         if (state.user) await loadWorkspace();
         else showLogin(app, loadWorkspace);
@@ -271,13 +281,42 @@ async function boot() {
     }
 }
 
-async function updateInbox(){
-    const token=state.token;
-    if(!token || !document.querySelector('.topbar')) return;
-    const data=await api('/dashboard');
-    if(token!==state.token) return;
-    state.dashboard=data;
-    syncNotices();
+let syncing = false;
+async function syncWorkspace() {
+    const {token, epoch, route} = state;
+    const page = document.querySelector('#page .page');
+    if (!token || !page || syncing || document.hidden || dialog.open) return;
+    syncing = true;
+    try {
+        const [dashboard, records] = await Promise.all([
+            api('/dashboard'),
+            route === 'loans' ? queryLoans() : route === 'reservations' ? queryReservations() :
+                route === 'devices' && staff() && !admin() ? queryLabDevices() : null,
+        ]);
+        // 切换账号、页面或弹出表单后，不再应用上一次请求的结果。
+        if (token !== state.token || epoch !== state.epoch || !page.isConnected || dialog.open) return;
+        state.dashboard = dashboard;
+        const count = document.querySelector('.nav-count');
+        if (count) {
+            count.textContent = dashboard.pendingReservations;
+            count.classList.toggle('hidden', !dashboard.pendingReservations);
+        }
+        let html;
+        if (route === 'overview') html = overviewPage();
+        if (route === 'loans') html = renderLoans(records);
+        if (route === 'devices' && records) html = labInventory(records);
+        if (route === 'reservations') html = renderReservations(records);
+        if (html !== undefined && html !== lastPageHtml) {
+            page.innerHTML = html;
+            lastPageHtml = html;
+        }
+        syncNotices();
+    } finally {
+        syncing = false;
+    }
 }
-setInterval(()=>{if(!document.hidden) updateInbox().catch(()=>{});},60000);
+const syncVisible = () => syncWorkspace().catch(() => {});
+setInterval(syncVisible, 8000);
+window.addEventListener('focus', syncVisible);
+document.addEventListener('visibilitychange', syncVisible);
 boot();

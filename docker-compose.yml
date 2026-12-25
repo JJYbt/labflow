@@ -26,7 +26,8 @@ services:
       MYSQL_URL: jdbc:mysql://mysql:3306/labflow_modular?characterEncoding=UTF-8&connectionTimeZone=Asia/Shanghai&rewriteBatchedStatements=true
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-labflow_modular_dev_password}
       APP_DATA_DIR: /app/data
-      APP_DEMO: "true"
+      SEED_SAMPLES: ${SEED_SAMPLES:-false}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
       TZ: Asia/Shanghai
     volumes:
       - app-data:/app/data

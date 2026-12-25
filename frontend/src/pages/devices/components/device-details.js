@@ -5,6 +5,7 @@ import { esc } from '../../../utils/escape.js';
 import { fmt } from '../../../utils/date.js';
 import { modal } from '../../../components/dialog.js';
 import { icon } from '../../../components/icon.js';
+import { unitStatus, reservationStatus } from '../../loans/return-policy.js';
 
 export async function detail(id) {
     const d = await api('/devices/' + id);
@@ -12,7 +13,7 @@ export async function detail(id) {
         d.name,
         d.model,
         `<div class="detail-hero"><img src="${esc(imageUrl(d.image_url))}" alt="${esc(d.name)}">${badge(
-            d.status==='BORROWED'?'无可用':d.status
+            unitStatus(d, staff() ? 'BORROWED' : '无可用')
         )}</div><div class="detail-meta"><span>设备编号：${esc(d.code)}</span><span>类别：${esc(
             d.category_name
         )}</span><span>实验室：${esc(d.lab_name)}</span><span>位置：${esc(
@@ -28,7 +29,7 @@ export async function detail(id) {
                           (r) =>
                               `<div class="time-slot">${fmt(r.start_at)} — ${fmt(
                                   r.end_at
-                              )} &nbsp; ${badge(r.status)}</div>`
+                              )} &nbsp; ${badge(reservationStatus(r))}</div>`
                       )
                       .join('')
                 : '<div class="note">暂无已批准的后续预约，可选择合适的时段。</div>'

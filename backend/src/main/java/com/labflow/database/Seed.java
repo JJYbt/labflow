@@ -7,6 +7,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name="app.seed-samples",havingValue="true")
 @Component @Order(1)
 public class Seed implements CommandLineRunner {
     private final Db db;

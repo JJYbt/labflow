@@ -12,6 +12,7 @@ data/
 *.iml
 node_modules/
 runtime/
+/distribution/legacy/*.jar
 performance/results/
 .DS_Store
 Thumbs.db

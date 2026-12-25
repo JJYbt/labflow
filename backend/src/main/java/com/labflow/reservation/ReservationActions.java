@@ -125,7 +125,7 @@ public class ReservationActions {
             throw new ApiException(400, "归还备注最多 500 字");
         }
         long deviceId = Db.number(device, "id");
-        loans.recordReturn(id, deviceId, note);
+        loans.recordReturn(id, device, user, note);
         state.change(id, "COMPLETED");
         var report = new LinkedHashMap<String, Object>();
         report.put("type", "RETURN_INSPECTION");

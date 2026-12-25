@@ -18,20 +18,21 @@ export async function api(path, options = {}) {
         body = JSON.stringify(body);
     }
     let response;
+    let data;
+    const signal = options.signal ?? (body == null || path.startsWith('/auth/')
+        ? AbortSignal.timeout(15000) : undefined);
     try {
         response = await fetch(backend + '/api' + path, {
             ...options,
             headers,
             body,
+            signal,
         });
-    } catch {
-        throw new Error('无法连接服务，请确认 Java 后端已启动');
-    }
-    let data;
-    try {
         data = await response.json();
     } catch {
-        throw new Error('服务返回了无法识别的响应');
+        if (signal?.aborted) throw new Error('请求超时，请检查后端服务和数据库连接后重试');
+        if (response) throw new Error('服务返回了无法识别的响应');
+        throw new Error('无法连接服务，请确认 Java 后端已启动');
     }
     if (!response.ok) {
         if (response.status === 401) {

@@ -10,6 +10,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 启动参数 --app.generate-count=100000；生成历史预约，不占用当前设备。 */
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name="app.seed-samples",havingValue="true")
 @Component @Order(2)
 public class GenerateData implements CommandLineRunner {
     private final Db db;

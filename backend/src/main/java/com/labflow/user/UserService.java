@@ -1,6 +1,7 @@
 package com.labflow.user;
 
 import com.labflow.auth.Auth;
+import com.labflow.auth.Registration;
 import com.labflow.database.Db;
 import com.labflow.error.ApiException;
 import com.labflow.overview.ActivityLog;
@@ -35,19 +36,30 @@ public class UserService {
         if (input.labId() != null && db.count("SELECT COUNT(*) FROM laboratory WHERE id=?", input.labId()) == 0) {
             throw new ApiException(400, "请选择有效的实验室");
         }
-        String username = input.username().strip();
-        String passwordHash = auth.hashPassword(input.password());
+        var member = insertUser(input.username().strip(), input.name().strip(), input.password(), input.labId(), roles);
+        activity.record(actor, "新建成员 · " + member.username(), "user");
+        return member;
+    }
+
+    @Transactional
+    public Auth.User registerStudent(Registration input) {
+        var student = insertUser(input.username().strip(), input.name().strip(), input.password(), null, Set.of("STUDENT"));
+        activity.record(student, "注册学生账号", "user");
+        return student;
+    }
+
+    private Auth.User insertUser(String username, String name, String password, Long labId, Set<String> roles) {
+        String passwordHash = auth.hashPassword(password);
         long id;
         try {
             id = db.insert("""
                 INSERT INTO app_user(username,name,password_hash,managed_lab_id)
                 VALUES(?,?,?,?)
-                """, username, input.name().strip(), passwordHash, input.labId());
+                """, username, name, passwordHash, labId);
         } catch (DuplicateKeyException e) {
             throw new ApiException(409, "该账号已存在");
         }
         insertRoles(id, roles);
-        activity.record(actor, "新建成员 · " + username, "user");
         return auth.byId(id);
     }
 

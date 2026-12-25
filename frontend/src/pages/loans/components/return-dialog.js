@@ -2,9 +2,16 @@ import { api } from '../../../services/api.js';
 import { staff, state } from '../../../state.js';
 import { formModal } from '../../../components/dialog.js';
 import { toast } from '../../../components/toast.js';
+import { requiresLabManager, returnHint } from '../return-policy.js';
 
 export function returnLoan(id, onSaved) {
-    const loan = state.loans.find((item) => item.reservation_id === id);
+    const loan = state.route === 'reservations'
+        ? state.lastReservations.find(item => item.id === id)
+        : state.loans.find(item => item.reservation_id === id);
+    if (!loan || requiresLabManager(loan)) {
+        toast(loan ? returnHint : '借用记录已变化，请刷新', true);
+        return;
+    }
     const checks = ['外观完整', '功能正常', '配件齐全'];
     formModal(
         staff()?'归还验收':'自助归还',
@@ -25,6 +32,7 @@ export function returnLoan(id, onSaved) {
     `,
         '确认归还',
         async (fd) => {
+            if (requiresLabManager(loan)) throw new Error(returnHint);
             const condition = fd.get('condition');
             const note = fd.get('note').trim();
             if (condition === 'DAMAGED' && !note) throw new Error('请描述发现的异常');

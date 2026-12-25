@@ -38,6 +38,55 @@ class LabFlowIntegrationTest {
         var result=call("POST","/devices",Map.of("code","TEST-SCOPE","name","越权设备","model","test","categoryId",1,"labId",3,"description","scope test","tagIds",List.of(1)),manager);
         assertEquals(403,result.status);
     }
+    @Test void adminCanCreateCatalogAndImmediatelyRegisterDevice() throws Exception {
+        var admin = login("admin");
+        var input = Map.of("name","测试实验室","location","测试楼 501");
+        assertEquals(403, call("POST","/laboratories",input,login("manager")).status);
+        assertEquals(403, call("POST","/categories",Map.of("name","测试类别"),login("student")).status);
+        var lab = call("POST","/laboratories",input,admin);
+        assertEquals(201, lab.status);
+        assertEquals(409, call("POST","/laboratories",input,admin).status);
+        var category = call("POST","/categories",Map.of("name","测试类别"),admin);
+        assertEquals(201, category.status);
+        var device = call("POST","/devices", Map.of("code","TEST-NEW","name","测试仪器","model","A",
+            "categoryId",category.body.path("id").asLong(),"labId",lab.body.path("id").asLong(),"description",""),admin);
+        assertEquals(200, device.status);
+        assertEquals("测试实验室", device.body.path("lab_name").asText());
+        assertEquals("AVAILABLE", device.body.path("status").asText());
+    }
+
+    @Test void teacherInventoryIsScopedBySession() throws Exception {
+        for (int lab=1; lab<=5; lab++) {
+            var teacher = login(lab==1 ? "manager" : "manager"+lab);
+            var inventory = call("GET","/devices?size=30",null,teacher).body;
+            long expected = db.count("SELECT COUNT(*) FROM equipment WHERE lab_id=?",lab);
+            assertTrue(expected>0);
+            assertEquals(expected,inventory.path("total").asLong());
+            assertEquals(expected,call("GET","/dashboard",null,teacher).body.path("totalDevices").asLong());
+            for (var d:inventory.path("items")) assertEquals(lab,d.path("lab_id").asInt());
+            assertEquals(403,call("GET",lab==1?"/devices/2":"/devices/1",null,teacher).status);
+        }
+        assertEquals(200,call("GET","/devices/2",null,login("student")).status);
+    }
+
+    @Test void adminTablesCoverAllLabsAndReturnedLoans() throws Exception {
+        var admin=login("admin");
+        assertEquals(403,call("GET","/loans/history",null,login("manager")).status);
+        assertEquals(403,call("GET","/loans/history",null,login("student")).status);
+        assertEquals(db.count("SELECT COUNT(*) FROM reservation_all"),
+            call("GET","/reservations",null,admin).body.path("total").asLong());
+        var late=call("GET","/loans/history?scope=OVERDUE",null,admin).body;
+        var current=call("GET","/loans/history?scope=CURRENT",null,admin).body;
+        assertEquals(db.count("SELECT COUNT(*) FROM loan WHERE returned_at IS NULL"),
+            late.path("total").asLong()+current.path("total").asLong());
+        assertEquals(400,call("GET","/loans/history?scope=UNKNOWN",null,admin).status);
+        var history=call("GET","/loans/history?page=1",null,admin).body;
+        assertEquals(db.count("SELECT COUNT(*) FROM loan"),history.path("total").asLong());
+        assertEquals(1,history.path("page").asInt());
+        assertTrue(history.path("items").valueStream().anyMatch(l -> l.hasNonNull("returned_at")));
+        assertTrue(history.path("items").valueStream().map(l -> l.path("lab_id").asLong()).distinct().count()>1);
+    }
+
     @Test void deviceFiltersAndPagingReturnCorrectSubset() throws Exception {
         var token=login("student");var result=call("GET","/devices?category=1&size=2&page=1",null,token);
         assertEquals(200,result.status);assertEquals(2,result.body.get("items").size());assertTrue(result.body.get("total").asInt()>2);
@@ -46,7 +95,8 @@ class LabFlowIntegrationTest {
     @Test void simultaneousApprovalsAllowOnlyOneOverlappingReservation() throws Exception {
         var admin=login("admin");var student=login("student");var start=Db.now().plusDays(3);
         var input=Map.of("deviceId",11,"startAt",start.toString(),"endAt",start.plusHours(2).toString(),"purpose","并发冲突测试");
-        long a=call("POST","/reservations",input,student).body.get("id").asLong(),b=call("POST","/reservations",input,student).body.get("id").asLong();
+        long a=call("POST","/reservations",input,student).body.get("id").asLong();
+        long b=call("POST","/reservations",input,login("student2")).body.get("id").asLong();
         var gate=new CountDownLatch(1);
         try(var pool=Executors.newFixedThreadPool(2)) {
             var one=pool.submit(()->{gate.await();return call("POST","/reservations/"+a+"/actions",Map.of("action","approve"),admin).status;});
@@ -59,10 +109,18 @@ class LabFlowIntegrationTest {
         var admin=login("admin");var student=login("student");var start=Db.now().plusMinutes(20);
         long id=call("POST","/reservations",Map.of("deviceId",9,"startAt",start.toString(),"endAt",start.plusHours(2).toString(),"purpose","借还闭环测试"),student).body.get("id").asLong();
         assertEquals(200,call("POST","/reservations/"+id+"/actions",Map.of("action","approve"),admin).status);
+        var approved=call("GET","/dashboard",null,student).body;
+        assertTrue(approved.get("updates").valueStream().anyMatch(r ->
+            r.path("id").asLong()==id && "APPROVED".equals(r.path("status").asText())));
+        assertFalse(approved.get("loans").valueStream().anyMatch(l -> l.path("reservation_id").asLong()==id));
         assertEquals(200,call("POST","/reservations/"+id+"/actions",Map.of("action","borrow"),admin).status);
+        assertTrue(call("GET","/dashboard",null,student).body.get("loans").valueStream()
+            .anyMatch(l -> l.path("reservation_id").asLong()==id));
         assertEquals("BORROWED",db.one("SELECT status FROM equipment WHERE id=9").get("status"));
-        assertEquals(200,call("POST","/reservations/"+id+"/actions",Map.of("action","return","condition","GOOD","note","验收通过"),admin).status);
+        assertEquals(200,call("POST","/reservations/"+id+"/actions",Map.of("action","return","condition","GOOD","note","验收通过"),student).status);
         assertEquals("AVAILABLE",db.one("SELECT status FROM equipment WHERE id=9").get("status"));
+        assertFalse(call("GET","/dashboard",null,student).body.get("loans").valueStream()
+            .anyMatch(l -> l.path("reservation_id").asLong()==id));
         assertEquals(1,db.count("SELECT COUNT(*) FROM loan WHERE reservation_id=? AND returned_at IS NOT NULL",id));
         assertEquals(409,call("POST","/reservations/"+id+"/actions",Map.of("action","return","condition","GOOD"),admin).status);
         assertTrue(db.count("SELECT COUNT(*) FROM equipment_report WHERE payload LIKE ?","%\"reservationId\":"+id+"%")>0);
@@ -117,7 +175,7 @@ class LabFlowIntegrationTest {
         assertEquals(200,call("POST",path,Map.of("action","complete","note","复测通过"),manager).status);
     }
 
-    @Test void overdueOwnerCanReturnButCannotExtend() throws Exception {
+    @Test void onlyAssignedManagerCanConfirmOverdueReturn() throws Exception {
         var student=login("student");
         var other=login("student2");
         var id=db.count("SELECT reservation_id FROM loan WHERE device_id=4 AND returned_at IS NULL");
@@ -130,7 +188,19 @@ class LabFlowIntegrationTest {
         assertTrue(call("GET","/loans",null,login("manager3")).body.toString().contains("LF-004"));
         var body=Map.of("action","return","condition","GOOD");
         assertEquals(403,call("POST",path+"/actions",body,other).status);
-        assertEquals(200,call("POST",path+"/actions",body,student).status);
+        assertEquals(403,call("POST",path+"/actions",body,student).status);
+        assertEquals(403,call("POST",path+"/actions",Map.of("action","return","condition","DAMAGED","note","异常"),student).status);
+        assertEquals(403,call("POST",path+"/actions",body,login("manager")).status);
+        assertEquals(403,call("POST",path+"/actions",body,login("admin")).status);
+        assertEquals(1, db.count("SELECT COUNT(*) FROM loan WHERE reservation_id=? AND returned_at IS NULL",id));
+        assertEquals("BORROWED",db.one("SELECT status FROM equipment WHERE id=4").get("status"));
+        assertEquals(0,db.count("SELECT COUNT(*) FROM maintenance_order WHERE device_id=4"));
+        var manager=login("manager3");
+        var rows=call("GET","/reservations?status=BORROWED&deviceId=4",null,manager).body.get("items");
+        assertTrue(java.time.LocalDateTime.parse(rows.get(0).get("due_at").asText()).isBefore(Db.now()));
+        assertEquals(200,call("POST",path+"/actions",body,manager).status);
+        assertEquals(409,call("POST",path+"/actions",body,manager).status);
+        assertEquals("AVAILABLE",db.one("SELECT status FROM equipment WHERE id=4").get("status"));
         for(var row:call("GET","/loans",null,student).body) assertEquals(3,row.get("user_id").asInt());
     }
 
@@ -151,7 +221,22 @@ class LabFlowIntegrationTest {
         long id=call("POST","/reservations",input,student).body.get("id").asLong();
         var path="/reservations/"+id+"/reschedule";
         assertEquals(403,call("POST",path,input,login("student2")).status);
-        assertEquals(200,call("POST",path,input,student).status);
+        assertEquals(409,call("POST",path,input,student).status);
+        assertEquals("PENDING",db.one("SELECT status FROM "+Db.shard(id)+" WHERE id=?",id).get("status"));
+        var changed = new HashMap<String,Object>(input);
+        changed.put("endAt",start.plusHours(2).toString());
+        assertEquals(200,call("POST",path,changed,student).status);
         assertEquals("CANCELLED",db.one("SELECT status FROM "+Db.shard(id)+" WHERE id=?",id).get("status"));
+    }
+
+    @Test void loginRequiresPasswordAndLogoutRevokesSession() throws Exception {
+        var meta=call("GET","/meta",null,null).body;
+        assertFalse(meta.has("demo") || meta.has("showAccounts"));
+        assertEquals(404,call("POST","/auth/demo",Map.of("username","admin"),null).status);
+        assertEquals(401,call("POST","/auth/login",Map.of("username","admin","password","wrong"),null).status);
+        var token=login("admin");
+        assertEquals(200,call("GET","/me",null,token).status);
+        assertEquals(200,call("POST","/auth/logout",null,token).status);
+        assertEquals(401,call("GET","/me",null,token).status);
     }
 }

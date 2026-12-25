@@ -1,6 +1,8 @@
 export const labels = {
     AVAILABLE: '可预约',
     BORROWED: '使用中',
+    RETURNED: '已归还',
+    OVERDUE: '已逾期',
     MAINTENANCE: '维护中',
     PENDING: '待审批',
     APPROVED: '待借出',

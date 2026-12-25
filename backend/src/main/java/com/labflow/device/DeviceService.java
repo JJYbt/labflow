@@ -25,19 +25,25 @@ public class DeviceService {
         this.activity = activity;
     }
 
-    public Map<String, Object> references() {
+    public Map<String, Object> references(Auth.User user) {
         return Map.of(
             "categories", db.rows("SELECT * FROM category ORDER BY id"),
-            "labs", db.rows("SELECT * FROM laboratory ORDER BY id"),
+            "labs", user.staff() && !user.admin()
+                ? db.rows("SELECT * FROM laboratory WHERE id=?", user.labId())
+                : db.rows("SELECT * FROM laboratory ORDER BY id"),
             "tags", db.rows("SELECT * FROM tag ORDER BY id")
         );
     }
 
-    public Map<String, Object> devices(String search, Long category, String status, int page, int size) {
+    public Map<String, Object> devices(Auth.User user, String search, Long category, String status, int page, int size) {
         page = Math.max(0, page);
         size = Math.clamp(size, 1, 30);
         var parameters = new ArrayList<Object>();
         var where = new StringBuilder(" WHERE 1=1");
+        if (user.staff() && !user.admin()) {
+            where.append(" AND d.lab_id=?");
+            parameters.add(user.labId());
+        }
         if (search != null && !search.isBlank()) {
             where.append(" AND (d.name LIKE ? OR d.model LIKE ? OR d.code LIKE ?)");
             String pattern = "%" + search.trim() + "%";
@@ -68,8 +74,9 @@ public class DeviceService {
         return db.one(DEVICE_DETAILS + " WHERE d.id=?", id);
     }
 
-    public Map<String, Object> deviceDetail(long id) {
+    public Map<String, Object> deviceDetail(Auth.User user, long id) {
         var result = device(id);
+        if (user.staff()) user.manage(Db.number(result, "lab_id"));
         result.put("upcoming", db.rows("SELECT id,start_at,end_at,status FROM " + Db.shard(id) + """
              WHERE device_id=? AND end_at>? AND status IN ('APPROVED','BORROWED')
              ORDER BY start_at LIMIT 8

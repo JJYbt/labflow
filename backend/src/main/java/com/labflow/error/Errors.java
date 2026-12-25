@@ -22,6 +22,11 @@ public class Errors {
         LoggerFactory.getLogger(Errors.class).error("Database operation failed",e);
         return ResponseEntity.status(409).body(Map.of("message","操作未完成：数据已变化或不满足约束，请刷新后重试"));
     }
+    @ExceptionHandler({org.springframework.web.servlet.resource.NoResourceFoundException.class,
+        org.springframework.web.servlet.NoHandlerFoundException.class})
+    ResponseEntity<?> notFound(Exception e) {
+        return ResponseEntity.status(404).body(Map.of("message","请求的资源不存在"));
+    }
     @ExceptionHandler(Exception.class) ResponseEntity<?> unexpected(Exception e) {
         LoggerFactory.getLogger(Errors.class).error("Request failed",e);
         return ResponseEntity.internalServerError().body(Map.of("message","服务暂时不可用，请稍后重试"));

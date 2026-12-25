@@ -95,7 +95,8 @@ class LabFlowIntegrationTest {
     @Test void simultaneousApprovalsAllowOnlyOneOverlappingReservation() throws Exception {
         var admin=login("admin");var student=login("student");var start=Db.now().plusDays(3);
         var input=Map.of("deviceId",11,"startAt",start.toString(),"endAt",start.plusHours(2).toString(),"purpose","并发冲突测试");
-        long a=call("POST","/reservations",input,student).body.get("id").asLong(),b=call("POST","/reservations",input,student).body.get("id").asLong();
+        long a=call("POST","/reservations",input,student).body.get("id").asLong();
+        long b=call("POST","/reservations",input,login("student2")).body.get("id").asLong();
         var gate=new CountDownLatch(1);
         try(var pool=Executors.newFixedThreadPool(2)) {
             var one=pool.submit(()->{gate.await();return call("POST","/reservations/"+a+"/actions",Map.of("action","approve"),admin).status;});
@@ -220,7 +221,11 @@ class LabFlowIntegrationTest {
         long id=call("POST","/reservations",input,student).body.get("id").asLong();
         var path="/reservations/"+id+"/reschedule";
         assertEquals(403,call("POST",path,input,login("student2")).status);
-        assertEquals(200,call("POST",path,input,student).status);
+        assertEquals(409,call("POST",path,input,student).status);
+        assertEquals("PENDING",db.one("SELECT status FROM "+Db.shard(id)+" WHERE id=?",id).get("status"));
+        var changed = new HashMap<String,Object>(input);
+        changed.put("endAt",start.plusHours(2).toString());
+        assertEquals(200,call("POST",path,changed,student).status);
         assertEquals("CANCELLED",db.one("SELECT status FROM "+Db.shard(id)+" WHERE id=?",id).get("status"));
     }
 

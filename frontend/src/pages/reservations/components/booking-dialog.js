@@ -36,7 +36,7 @@ export async function reserve(id, onSaved, previousId) {
             <div id="booking-slots" class="booking-slots" aria-live="polite"></div></div>
         <div class="field"><label for="purpose">实验用途</label>
             <textarea id="purpose" name="purpose" maxlength="300" placeholder="简单描述你的实验用途" required></textarea></div>
-        <div class="note">提交后进入待审批。通过后，可在预约开始前 1 小时内办理借出。</div>
+        <div class="note">同一台设备的预约时段不能与本人已有预约重叠。审批通过后，最早可提前 1 小时办理借出。</div>
     `,
         '提交预约',
         async (fd) => {
@@ -101,6 +101,7 @@ export async function reserve(id, onSaved, previousId) {
             windowEnd,
             durationMinutes,
         });
+        if (previousId) query.set('rescheduleId', previousId);
         findButton.disabled = true;
         slotsElement.textContent = '正在查询…';
         try {

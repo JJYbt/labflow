@@ -67,9 +67,11 @@ public class ReservationService {
         if (!Db.time(current,"end_at").isAfter(now)) throw new ApiException(409,"已到期，请联系所属实验室管理员确认归还");
         if (!due.isAfter(now) || !due.isAfter(start) || due.isAfter(start.plusDays(7)) || due.getNano()!=0)
             throw new ApiException(400,"应还时间应晚于当前和开始时间，总预约时长最多 7 天");
-        if (db.count("SELECT COUNT(*) FROM "+table+
-                " WHERE device_id=? AND id<>? AND status IN ('APPROVED','BORROWED') AND start_at<? AND end_at>?",
-                deviceId,id,due,start)>0) throw new ApiException(409,"与其他预约冲突");
+        if (db.count("""
+                SELECT COUNT(*) FROM %s
+                WHERE device_id=? AND id<>? AND start_at<? AND end_at>?
+                  AND (status IN ('APPROVED','BORROWED') OR (user_id=? AND status='PENDING'))
+                """.formatted(table),deviceId,id,due,start,user.id())>0) throw new ApiException(409,"与其他预约冲突");
         if (db.jdbc.update("UPDATE loan SET due_at=? WHERE reservation_id=? AND returned_at IS NULL AND due_at>?",due,id,now)!=1)
             throw new ApiException(409,"借用已结束或已逾期");
         db.jdbc.update("UPDATE "+table+" SET end_at=?,updated_at=? WHERE id=?",due,now,id);
@@ -84,17 +86,37 @@ public class ReservationService {
             throw new ApiException(403,"只能修改本人的原设备预约");
         if (!java.util.Set.of("PENDING","APPROVED","RESCHEDULE_REQUIRED").contains(old.get("status")))
             throw new ApiException(409,"当前状态不允许改约");
+        if (!"RESCHEDULE_REQUIRED".equals(old.get("status"))
+                && Db.time(old,"start_at").equals(in.startAt()) && Db.time(old,"end_at").equals(in.endAt()))
+            throw new ApiException(409,"预约时段未变化，请选择新的时段");
         db.jdbc.update("UPDATE "+Db.shard(id)+" SET status='CANCELLED',updated_at=? WHERE id=?",Db.now(),id);
         return submitReservation(in,user,device);
     }
 
     static void validateReservationTimes(ReservationInput in) {
+        if (in.startAt().getNano()!=0 || in.endAt().getNano()!=0)
+            throw new ApiException(400,"预约时间精度须为整秒");
         if(in.startAt().isBefore(Db.now())||!in.endAt().isAfter(in.startAt())||Duration.between(in.startAt(),in.endAt()).compareTo(Duration.ofDays(7))>0) throw new ApiException(400,"请选择未来的预约时间，单次预约最长 7 天");
     }
+
+    // 调用方已在同一事务中锁定设备。按设备定位分表，首尾相接的两个时段不重叠。
+    private void requireNoDuplicate(ReservationInput in, Auth.User user) {
+        var conflicts = db.rows("""
+            SELECT id FROM %s
+            WHERE device_id=? AND user_id=? AND status IN ('PENDING','APPROVED','BORROWED')
+              AND start_at<? AND end_at>?
+            LIMIT 1
+            """.formatted(Db.shard(in.deviceId())), in.deviceId(), user.id(), in.endAt(), in.startAt());
+        if (!conflicts.isEmpty()) {
+            throw new ApiException(409, "你在该时段已有这台设备的预约，请勿重复预约。请在“我的预约”中查看或改约。");
+        }
+    }
+
     Map<String,Object> submitReservation(ReservationInput in,Auth.User user,Map<String,Object> device) {
         validateReservationTimes(in);
         if(device.get("status").equals("MAINTENANCE")) throw new ApiException(409,"设备正在维修，暂时不能预约");
         if(loans.hasOverdue(user.id())) throw new ApiException(409,"请先归还逾期设备，再提交新预约");
+        requireNoDuplicate(in, user);
         long id=db.nextReservationId(in.deviceId());
         db.jdbc.update("INSERT INTO "+Db.shard(id)+"(id,device_id,user_id,start_at,end_at,purpose,status,created_at,updated_at) VALUES(?,?,?,?,?,?,'PENDING',?,?)",id,in.deviceId(),user.id(),in.startAt(),in.endAt(),in.purpose(),Db.now(),Db.now());
         activity.record(user,"申请预约 · "+device.get("name"),"reservation"); return reservation(id);

@@ -49,12 +49,17 @@ try:
     expect('one booking at the original local time',status==200 and bookings['total']==1
            and bookings['items'][0]['id']==rid1
            and datetime.datetime.fromisoformat(bookings['items'][0]['start_at'])==start.replace(microsecond=0))
-    status,second=call('POST','/reservations',booking,student);rid2=second['id'];expect('pending requests may overlap',status==200)
+    expect('same student cannot submit the same slot twice',call('POST','/reservations',booking,student)[0]==409)
+    status,second=call('POST','/reservations',booking,login('student2'))
+    expect('different students may request the same pending slot',status==200)
+    rid2=second['id']
     expect('manager cannot approve other laboratory',call('POST',f'/reservations/{rid1}/actions',{'action':'approve'},manager)[0]==403)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         results=list(pool.map(lambda rid:call('POST',f'/reservations/{rid}/actions',{'action':'approve'},admin),[rid1,rid2]))
     expect('concurrent approval: exactly one succeeds',sorted(x[0] for x in results)==[200,409],results)
     winner=rid1 if results[0][0]==200 else rid2
+    loser=rid2 if winner==rid1 else rid1
+    expect('reject competing request',call('POST',f'/reservations/{loser}/actions',{'action':'reject'},admin)[0]==200)
     expect('student cannot register checkout',call('POST',f'/reservations/{winner}/actions',{'action':'borrow'},student)[0]==403)
     expect('checkout succeeds',call('POST',f'/reservations/{winner}/actions',{'action':'borrow'},admin)[0]==200)
     status,result=call('POST',f'/reservations/{winner}/actions',{'action':'return','condition':'DAMAGED','note':'验收测试：校准异常','checks':[{'name':'功能测试','passed':False}]},admin)

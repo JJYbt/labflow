@@ -62,10 +62,10 @@ public class ReservationController {
         @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime windowStart,
         @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime windowEnd,
         @RequestParam int durationMinutes,
+        @RequestParam(required = false) Long rescheduleId,
         HttpServletRequest request
     ) {
-        auth.user(request);
-        return planning.availability(id, windowStart, windowEnd, durationMinutes);
+        return planning.availability(id, windowStart, windowEnd, durationMinutes, auth.user(request), rescheduleId);
     }
 
     @PostMapping("/reservation-proposals")

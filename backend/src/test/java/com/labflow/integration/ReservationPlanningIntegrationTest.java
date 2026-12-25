@@ -31,11 +31,78 @@ class ReservationPlanningIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired Db db;
 
+    @Test void concurrentSubmissionsCreateOnlyOneBookingForTheSameStudent() throws Exception {
+        var student = login("student");
+        var start = Db.now().plusDays(14);
+        var booking = input(7, start, "并发重复预约");
+        var gate = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<Integer> submit = () -> {
+                gate.await();
+                return request("/reservations", booking, student).andReturn().getResponse().getStatus();
+            };
+            var first = executor.submit(submit);
+            var second = executor.submit(submit);
+            gate.countDown();
+            assertEquals(List.of(200, 409), List.of(first.get(), second.get()).stream().sorted().toList());
+        }
+        assertEquals(1, db.count("SELECT COUNT(*) FROM reservation_all WHERE device_id=? AND start_at=?", 7, start));
+    }
+
+    @Test void manualBookingBlocksOverlappingRequestsAndStaleProposals() throws Exception {
+        var student = login("student");
+        var start = Db.now().plusDays(15);
+        String draft = propose(7, start, "尚未提交的草案", student);
+        long id = reserve(7, start, "首次提交", student);
+        request("/reservations", input(7,start,"修改用途后重复提交"), student)
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.message").value(
+                org.hamcrest.Matchers.containsString("重复预约")));
+        request("/reservation-proposals/" + draft + "/confirm", null, student).andExpect(status().isConflict());
+        request("/reservation-proposals",input(7,start,"新草案"),student).andExpect(status().isConflict());
+        request("/reservations",input(7,start.minusMinutes(30),"开始前重叠"),student).andExpect(status().isConflict());
+        request("/reservations",input(7,start.plusMinutes(30),"结束前重叠"),student).andExpect(status().isConflict());
+        reserve(7, start.plusHours(1), "首尾相接", student);
+        reserve(11, start, "另一台设备", student);
+        request("/reservations/" + id + "/actions", Map.of("action","cancel"), student).andExpect(status().isOk());
+        long approved = reserve(7, start, "取消后重约", student);
+        approve(approved,login("admin"));
+        request("/reservations",input(7,start,"已通过后重复提交"),student).andExpect(status().isConflict());
+    }
+
+    @Test void conflictingReschedulePreservesOriginalBooking() throws Exception {
+        var student = login("student");
+        var start = Db.now().plusDays(16);
+        long id = reserve(7,start,"保留原预约",student);
+        reserve(7,start.plusHours(2),"已申请时段",student);
+        String path = "/reservations/" + id + "/reschedule";
+        request(path,input(7,start.plusHours(2),"改到重复时段"),student).andExpect(status().isConflict());
+        assertEquals("PENDING",db.one("SELECT status FROM reservation_all WHERE id=?",id).get("status"));
+        request(path,input(7,start.plusMinutes(30),"允许与原记录部分重叠"),student).andExpect(status().isOk());
+    }
+
+    @Test void approvalReservesOnlyTheTimeSlotAndCheckoutCannotOverlapOwnPendingRequest() throws Exception {
+        var student = login("student");
+        var other = login("student2");
+        var admin = login("admin");
+        var start = Db.now().plusMinutes(30);
+        long id = reserve(5,start,"预约待领取",student);
+        approve(id,admin);
+        assertEquals("AVAILABLE",db.one("SELECT status FROM equipment WHERE id=5").get("status"));
+        assertEquals(0,db.count("SELECT COUNT(*) FROM loan WHERE reservation_id=?",id));
+        availability(5,start,start.plusHours(1),other).andExpect(jsonPath("$.reason").value("NO_SLOT"));
+        availability(5,start.plusHours(1),start.plusHours(2),other).andExpect(jsonPath("$.reason").value("AVAILABLE"));
+        request("/reservations/"+id+"/actions",Map.of("action","borrow"),admin).andExpect(status().isOk());
+        request("/reservations",input(5,start,"借用期间重复提交"),student).andExpect(status().isConflict());
+        reserve(5,start.plusHours(1),"下一时段",student);
+        request("/reservations/"+id+"/due",Map.of("dueAt",start.plusMinutes(90).toString()),student)
+            .andExpect(status().isConflict());
+    }
+
     @Test void availabilityReturnsFreeSlotsWithoutExposingOtherUsers() throws Exception {
         var student = login("student");
         var admin = login("admin");
         var start = Db.now().plusDays(6);
-        reserve(7, start, "待审批申请", student);
+        long pending = reserve(7, start, "待审批申请", student);
         long occupied = reserve(7, start.plusHours(1), "已批准申请", student);
         approve(occupied, admin);
 
@@ -48,7 +115,14 @@ class ReservationPlanningIntegrationTest {
             .param("windowStart", "invalid").param("windowEnd", start.plusHours(4).toString())
             .param("durationMinutes", "60")).andExpect(status().isBadRequest());
 
-        JsonNode result = read(availability(7, start, start.plusHours(4), student).andExpect(status().isOk()));
+        var mine = read(availability(7, start, start.plusHours(4), student).andExpect(status().isOk()));
+        assertEquals(2,mine.get("slots").size());
+        assertEquals(start.plusHours(2),LocalDateTime.parse(mine.at("/slots/0/startAt").asText()));
+        mvc.perform(get(path).header("Authorization","Bearer " + student)
+            .param("windowStart",start.toString()).param("windowEnd",start.plusHours(1).toString())
+            .param("durationMinutes","60").param("rescheduleId",String.valueOf(pending)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.slots.length()").value(1));
+        JsonNode result = read(availability(7, start, start.plusHours(4), login("student2")).andExpect(status().isOk()));
         JsonNode slots = result.get("slots");
         assertEquals("AVAILABLE", result.get("reason").asText());
         assertEquals(3, slots.size());

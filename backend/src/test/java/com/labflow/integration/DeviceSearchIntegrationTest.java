@@ -20,7 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ActiveProfiles("test")
-@SpringBootTest(properties = "app.demo=true")
+@SpringBootTest
 @AutoConfigureMockMvc
 @Transactional
 class DeviceSearchIntegrationTest {
@@ -68,8 +68,9 @@ class DeviceSearchIntegrationTest {
     }
 
     private String studentAuthorization() throws Exception {
-        var response = mvc.perform(post("/api/auth/demo").contentType(APPLICATION_JSON)
-                .content("{\"username\":\"student\"}"))
+        var response = mvc.perform(post("/api/auth/login").contentType(APPLICATION_JSON)
+                .content(json.createObjectNode().put("username", "student")
+                    .put("password", "Labflow123!").toString()))
             .andExpect(status().isOk()).andReturn().getResponse();
         return "Bearer " + json.readTree(response.getContentAsByteArray()).get("token").asText();
     }
